@@ -51,7 +51,7 @@ def read_overrides(path: Path) -> dict[str, list[int]]:
             continue
         key, vals = line.rsplit(":", 1)
         try:
-            out[key.strip()] = [int(v) for v in vals.split()]
+            out[key.strip()] = [int(v) for v in vals.split() if v != "exact"]  # ("exact": set in the window)
         except ValueError:
             print(f"cannot read the line: {line}")
     return out

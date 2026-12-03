@@ -11,6 +11,18 @@ built without it.
 
 Cuts can be corrected by hand in ``harvest/wordcuts.txt``; corrected words anchor the templates.
 The cuts are found when the library is built and stored with the words.
+
+``harvest/wordcuts.txt``, one word a line:
+    <word name>: c1 c2 ...          cuts in pixels from the left end of the ink of the upright word;
+                                    each is moved to the cheapest column within a few pixels (``snap``)
+    <word name>: -1                 the word is not taken apart
+    <word name>: exact c1 c2 ...    set in the window: the cuts stand exactly there (a line the user
+    <word name>: exact -1           dragged stays where he put it), and they count for this word
+                                    ALONE - the templates are learned as if the line were not there,
+                                    so no other word is cut differently because of it
+    #was# <the line it replaced>    kept above such a line (``fixing.set_cuts``): how the word is cut
+                                    while the templates are learned, and what comes back when the
+                                    user takes his cuts back
 """
 from __future__ import annotations
 
@@ -421,18 +433,45 @@ def align(p: Prepared, t: Templates, unit: float) -> tuple[list[int], list[float
 # all words
 # --------------------------------------------------------------------------------------
 
-def load_overrides() -> dict[str, list[int]]:
+EXACT = "exact"  # first word of a line of wordcuts.txt that was set in the window
+WAS = "#was# "  # in front of the line such a line replaced
+
+
+def _read_overrides() -> tuple[dict[str, list[int]], set[str], dict[str, list[int]]]:
+    """(word name -> cuts given by hand; the names of the words whose cuts were set in the window;
+    word name -> the cuts of the line that the window's line replaced)."""
     f = places.current().harvest / "wordcuts.txt"
     out: dict[str, list[int]] = {}
+    exact: set[str] = set()
+    was: dict[str, list[int]] = {}
     if not f.exists():
-        return out
+        return out, exact, was
     for line in f.read_text(encoding="utf-8-sig").splitlines():
-        line = line.split("#")[0].strip()
+        kept = line.startswith(WAS)
+        line = (line[len(WAS):] if kept else line).split("#")[0].strip()
         if not line or ":" not in line:
             continue
         key, vals = line.rsplit(":", 1)
-        out[key.strip()] = [int(v) for v in vals.split()]
-    return out
+        toks = vals.split()
+        window = bool(toks) and toks[0] == EXACT
+        nums = [int(v) for v in toks[1 if window else 0:]]
+        if kept:
+            if not window:
+                was[key.strip()] = nums
+            continue
+        out[key.strip()] = nums
+        if window:
+            exact.add(key.strip())
+    return out, exact, was
+
+
+def load_overrides() -> dict[str, list[int]]:
+    return _read_overrides()[0]
+
+
+def exact_overrides() -> set[str]:
+    """The words whose cuts were set in the window: exactly there, and for that word alone."""
+    return _read_overrides()[1]
 
 
 def _letter_notes() -> dict[str, list[str]]:
@@ -483,12 +522,13 @@ def cut_words(lib: Library, rounds: int = 7, log: list[str] | None = None) -> in
     room on the line (apostrophes do not).  ``g.meta["cuts"]`` says where they come from
     (auto | hand | bad) and ``g.meta["fit"]`` how well every letter matches its template
     (about 1 = typical; 3 and more = look at it)."""
-    over = load_overrides()
+    over, exact, was = _read_overrides()
     glyphs = [g for gs in lib.words.values() for g in gs if not g.meta.get("assembled")]
     words = [prepare_word(g) for g in glyphs]
     LEARNED.clear()
     for p in words:
-        fixed = over.get(p.g.origin)
+        # (a word whose cuts were set in the window is cut here as it was before that: see the end)
+        fixed = was.get(p.g.origin) if p.g.origin in exact else over.get(p.g.origin)
         if fixed is not None and fixed == [-1]:
             p.g.cuts, p.g.meta["cuts"] = [], "bad"
             p.fixed, p.edges = True, []
@@ -537,6 +577,39 @@ def cut_words(lib: Library, rounds: int = 7, log: list[str] | None = None) -> in
             d = describe(p, p.edges[k], p.edges[k + 1])
             sh = float(((d - mu) ** 2).mean() / VAR) if mu is not None else -1.0
             fit.append(round(sh, 2))
+        g.meta["fit"] = fit
+        g.meta["body"] = [int(p.b0 - p.x0), int(p.b1 - p.x0)]
+    # Cuts set in the window.  They stand exactly where the user put them, and they change this
+    # word only: up to here it was cut as before (by the line his replaced, or by the program),
+    # and that is what the templates hold of it.
+    for p in words:
+        g = p.g
+        want = over.get(g.origin) if g.origin in exact else None
+        if want is None:
+            continue
+        if want == [-1]:
+            g.cuts = []
+            g.meta["cuts"] = "bad"
+            g.meta.pop("fit", None)
+            g.meta.pop("body", None)
+            continue
+        edges = [p.b0] + [p.x0 + c for c in want] + [p.b1]
+        if len(want) != p.n - 1 or any(b <= a for a, b in zip(edges, edges[1:])):
+            if log is not None:
+                log.append(f"wordcuts.txt: {g.origin} ({g.text}): {len(want)} cuts given, {p.n - 1} needed, inside the word "
+                           f"and ascending: ignored")
+            continue
+        own: dict[str, list[np.ndarray]] = {}
+        if len(p.edges) == p.n + 1:
+            for k, ch in enumerate(p.chars):
+                own.setdefault(ch, []).append(describe(p, p.edges[k], p.edges[k + 1]))
+        fit = []
+        for k, ch in enumerate(p.chars):
+            mu = t.without(ch, own.get(ch, []))
+            d = describe(p, edges[k], edges[k + 1])
+            fit.append(round(float(((d - mu) ** 2).mean() / VAR) if mu is not None else -1.0, 2))
+        g.cuts = [int(c) for c in want]
+        g.meta["cuts"] = "hand"
         g.meta["fit"] = fit
         g.meta["body"] = [int(p.b0 - p.x0), int(p.b1 - p.x0)]
     return len(words)

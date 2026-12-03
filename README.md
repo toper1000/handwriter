@@ -62,6 +62,9 @@ window has everything, and its first tab (*How to*) explains each step where you
    the program shows which of your glyphs it is, or which pieces a word was put together from,
    with a button to stop using it. The tab *Glyphs* of the Libraries window shows every glyph
    of the library for the same purpose: *Do not use*, *Erase ink*, *Letters...*, *Show its row*.
+   *Letters...* shows a written word with every letter's ink in its own colour and the places
+   where it is cut as lines you can drag: a word you never wrote is put together from such
+   letters, so a badly cut one shows in other words.
 
 **How good the first result is.** Honestly: the automatic analysis gets most of a page right,
 not all of it. On the author's own pages, analysed with no help, about half of the rows (six
@@ -344,7 +347,8 @@ This adds the glyph (by where it came from, which is stable) to the library's
 A word that comes out wrong is usually assembled from a piece that was cut badly. The report
 (and `tools.try_words`) names the pieces; `python -m tools.word_sheets слово` draws the written
 word upright with its cuts and a ruler (`--flag` draws only words in which a letter looks unlike
-the other instances of that letter). To move the cuts of a word add a line to
+the other instances of that letter). In the window the same is done with the mouse: tab *Glyphs*, *words*, the word,
+*Letters...* - drag a line, *Save*, *Build library*. By hand: to move the cuts of a word add a line to
 the library's `harvest/wordcuts.txt` and rebuild:
 
 ```
@@ -354,7 +358,9 @@ sample-7/L1/0: 143 223 279 371 434 539 696 807 891 1032
 (one position fewer than the word has letters, apostrophes not counted, in pixels from the left
 end of the ink), or `: -1` to use the word only as a whole. (In the author's library every word
 was checked this way and its cuts are frozen in that file; a library made in the window uses the
-cuts the program finds, and bad letters are dealt with by *Letters...* / *Inspect*.)
+cuts the program finds until you move them in *Letters...*. A line the window writes begins with
+the word `exact`: its cuts stand exactly where you put them and change that word only; the line
+it replaced is kept above it as `#was# ...` and comes back with *Take my cuts back*.)
 
 ### A word that comes out wrong
 

@@ -6,6 +6,9 @@ show, made without the window.
                                        beside it; ``RowPicture.blob_at`` says which piece of ink
                                        lies under a point of the picture
     glyph_picture(glyph)               one glyph of the built library, on its line
+    letters_picture(word, cuts)        a written word with every letter's ink in its own colour, as
+                                       the renderer takes it when the word is cut at ``cuts``; and
+                                       the way from a point of the picture to a cut and back
     inks_at(layout, u, v)              which glyphs of a rendered page stand at a point of it
     origin_of(glyph)                   where its ink comes from: the glyph of the library, or the
                                        written words an assembled word was pieced together from
@@ -132,6 +135,133 @@ def glyph_picture(g, scale: float = 1.0, pad: int = 10, mark: np.ndarray | None 
         img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))),
                          Image.LANCZOS if scale < 1 else Image.NEAREST)
     return img
+
+
+# ---- the letters of a written word ----------------------------------------------------------------
+
+LETTER_MIN = 8  # pixels: no nearer than this may two cuts of a word lie (or a cut and the end of the word)
+
+
+@dataclass
+class LettersPicture:
+    """A written word as it is taken apart at ``cuts``.
+
+    A cut is a column of the word's UPRIGHT picture (its lean taken out, ``wordcut.upright``),
+    counted from the left end of its ink - the unit of ``harvest/wordcuts.txt``.  In the word as
+    it was written a cut is therefore a line that leans like the writing; ``line`` gives it,
+    ``cut_at`` the cut whose line passes through a point."""
+
+    image: Image.Image  # the word as written, every letter's ink in its colour
+    scale: float  # picture pixels per pixel of the glyph
+    pad: int  # white around the glyph (pixels of the glyph)
+    chars: list[str]  # the letters (apostrophes are no letters)
+    cuts: list[int]
+    ok: bool  # can the word be taken apart at these cuts
+    starved: list[int]  # letters the program will not reuse: they hold too little ink of their own
+    tied: list[int]  # cuts (their index) at which the program does not take the word apart
+    span: tuple[int, int]  # the two ends of the word's letters, in the unit of the cuts
+    x0: int  # the left end of the ink in the upright picture
+    oy: int  # the row of the line the word stands on
+    rows: tuple[int, int]  # the rows a cut line spans: the band of the letters (not every loop and flag)
+    slant: float
+
+    def x_of(self, cut: float, y: float) -> float:
+        """Picture x of a cut at picture row ``y``."""
+        return (self.x0 + cut - self.slant * (y / self.scale - self.pad) + self.pad) * self.scale
+
+    def line(self, cut: float) -> tuple[float, float, float, float]:
+        """The cut as a line of the picture: x, y of its top and of its foot."""
+        y0, y1 = (self.rows[0] + self.pad) * self.scale, (self.rows[1] + self.pad) * self.scale
+        return self.x_of(cut, y0), y0, self.x_of(cut, y1), y1
+
+    def cut_at(self, x: float, y: float) -> int:
+        """The cut whose line passes through point (x, y) of the picture."""
+        return int(round(x / self.scale - self.pad + self.slant * (y / self.scale - self.pad) - self.x0))
+
+    def limits(self, k: int, cuts: list[int] | None = None) -> tuple[int, int]:
+        """Between which values cut ``k`` may be moved: it stays between its neighbours."""
+        cuts = self.cuts if cuts is None else cuts
+        lo = (cuts[k - 1] if k > 0 else self.span[0]) + LETTER_MIN
+        hi = (cuts[k + 1] if k + 1 < len(cuts) else self.span[1]) - LETTER_MIN
+        return lo, max(lo, hi)
+
+    def centre(self, k: int) -> float:
+        """Picture x of the middle of letter ``k`` on the line the word stands on."""
+        edges = [self.span[0]] + list(self.cuts) + [self.span[1]]
+        if len(edges) != len(self.chars) + 1:  # (the word is not cut: the letters are spread evenly)
+            edges = [self.span[0] + (self.span[1] - self.span[0]) * i / len(self.chars) for i in range(len(self.chars) + 1)]
+        return self.x_of(0.5 * (edges[k] + edges[k + 1]), (self.oy + self.pad) * self.scale)
+
+
+def proposed_cuts(g) -> list[int]:
+    """Cuts for a written word that has none (it was not to be taken apart): from the usual widths
+    of its letters and the thin places of its ink - a start for the user to move."""
+    from .wordcut import prepare_word, width_cuts
+    p = prepare_word(g)
+    if p.n <= 1:
+        return []
+    cuts = [int(e - p.x0) for e in width_cuts(p)]
+    if len(cuts) != p.n - 1 or any(b - a < LETTER_MIN for a, b in zip([p.b0 - p.x0] + cuts, cuts + [p.b1 - p.x0])):
+        cuts = [int(round(p.b0 - p.x0 + (p.b1 - p.b0) * i / p.n)) for i in range(1, p.n)]
+    return cuts
+
+
+def letters_picture(g, cuts: list[int] | None = None, scale: float = 1.0, pad: int = 26) -> LettersPicture:
+    """The written word ``g`` taken apart at ``cuts`` (default: the cuts it has in the library):
+    which ink the renderer takes for which letter.  Nothing is changed; the renderer's own code
+    (``wordsynth.Source``) is asked, on a copy of the glyph."""
+    import copy
+
+    import cv2
+
+    from .wordcut import SLANT, XH, ink_span, prepare_word
+    from .wordsynth import Source
+    cuts = [int(c) for c in (g.cuts if cuts is None else cuts)]
+    prep = prepare_word(g)
+    chars = list(prep.chars)
+    span = (int(prep.b0 - prep.x0), int(prep.b1 - prep.x0))
+    a = np.asarray(g.a, np.float32)
+    h, w = a.shape
+    inked = np.where((a > 0.25).any(1))[0]
+    rows = (int(inked.min()), int(inked.max())) if len(inked) else (0, h - 1)
+    rows = (int(max(rows[0] - 10, g.oy - 1.75 * XH, -pad + 12)), int(min(rows[1] + 10, g.oy + 0.9 * XH, h + pad - 4)))
+    lab = None
+    starved: list[int] = []
+    tied: list[int] = []
+    if len(cuts) == len(chars) - 1 and all(b > c for c, b in zip([span[0]] + cuts, cuts + [span[1]])):
+        g2 = copy.copy(g)
+        g2.cuts = list(cuts)
+        g2.meta = {k: v for k, v in (g.meta or {}).items() if k not in ("cuts", "fit", "starved")}
+        try:
+            src = Source(g2, 0)
+            src.load()
+            if src.ok:
+                up_lab = src.labels()
+                starved = [int(k) for k in src.starved()]
+                tied = sorted(int(k) - 1 for k in src.tied)
+                # from the upright picture back to the word as it was written
+                back = np.float32([[1.0, SLANT, 0.0], [0.0, 1.0, 0.0]])
+                lab = cv2.warpAffine(up_lab.astype(np.float32), back, (w, h), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                                     borderMode=cv2.BORDER_CONSTANT, borderValue=-1.0).astype(np.int32)
+        except Exception:  # noqa: BLE001  (cuts no word can be taken apart at: shown as "cannot")
+            lab = None
+    colour = np.full((h, w, 3), 110.0, np.float32)
+    if lab is not None:
+        for k in range(len(chars)):
+            colour[lab == k] = COLOURS[k % len(COLOURS)]
+        colour[lab < -1] = (120, 120, 120)  # an apostrophe
+    strength = np.clip(a / 1.4, 0.0, 1.0)[..., None]
+    rgb = np.full((h + 2 * pad, w + 2 * pad, 3), 255.0, np.float32)
+    base = int(g.oy) + pad
+    if 0 <= base < rgb.shape[0]:
+        rgb[base, :] = 215
+    part = rgb[pad:pad + h, pad:pad + w]
+    part[:] = part * (1 - strength) + colour * strength
+    img = Image.fromarray(rgb.astype(np.uint8))
+    if scale != 1.0:
+        img = img.resize((max(1, int(round(img.width * scale))), max(1, int(round(img.height * scale)))), Image.LANCZOS)
+    return LettersPicture(img, scale, pad, chars, cuts, lab is not None, starved, tied, span, int(ink_span(prep.up)[0]),
+                          int(g.oy), rows, SLANT)
 
 
 # ---- from a rendered page back to the glyph ------------------------------------------------------

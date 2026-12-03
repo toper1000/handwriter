@@ -201,3 +201,82 @@ def test_a_cut_that_cannot_be_followed_leaves_everything_as_it_was(place, monkey
     assert _state(place) == start and (place.cache / "W2.prep.npz").read_bytes() == prep_bytes
     assert (place.harvest / "W2.comps.json").read_bytes() == sig and fixing.ink_cuts(place, "W2") == []
     assert harvest._MAY_VANISH == 0
+
+
+def test_cuts_set_in_the_window_are_kept_apart_from_the_reviewed_ones(place):
+    """The author's file holds the cuts of every word, checked by eye.  A cut moved in the window
+    replaces a line of it without losing it, and can be taken back."""
+    from handwriter.wordcut import _read_overrides
+    places.use(place)
+    f = place.harvest / "wordcuts.txt"
+    reviewed = "# reviewed by eye\nW1/L1/0: 110 225 316  # ok Задача\nW1/L1/1: 80 160  # ok три\n"
+    f.write_text(reviewed, encoding="utf-8")
+    assert not fixing.cuts_by_user(place, "W1/L1/0") and fixing.cuts_exact(place) == set()
+    fixing.set_cuts(place, "W1/L1/0", [112, 240, 316], "Задача", exact=True)
+    assert f.read_text(encoding="utf-8").splitlines() == [
+        "# reviewed by eye", "#was# W1/L1/0: 110 225 316  # ok Задача",
+        "W1/L1/0: exact 112 240 316   # by the user Задача", "W1/L1/1: 80 160  # ok три"]
+    over, exact, was = _read_overrides()
+    assert over == {"W1/L1/0": [112, 240, 316], "W1/L1/1": [80, 160]} == fixing.cuts_by_hand(place)
+    assert exact == {"W1/L1/0"} == fixing.cuts_exact(place) and was == {"W1/L1/0": [110, 225, 316]}
+    assert fixing.cuts_by_user(place, "W1/L1/0") and not fixing.cuts_by_user(place, "W1/L1/1")
+    # moved again, then "do not take it apart": what is kept is the line that stood there first
+    fixing.set_cuts(place, "W1/L1/0", [115, 240, 316], "Задача", exact=True)
+    fixing.set_cuts(place, "W1/L1/0", [-1], "Задача", exact=True)
+    text = f.read_text(encoding="utf-8")
+    assert text.count("#was#") == 1 and "W1/L1/0: exact -1 " in text and _read_overrides()[2] == {"W1/L1/0": [110, 225, 316]}
+    assert fixing.cuts_by_hand(place)["W1/L1/0"] == [-1]
+    # taken back: the reviewed line stands again, letter for letter
+    assert fixing.restore_cuts(place, "W1/L1/0") and not fixing.restore_cuts(place, "W1/L1/0")
+    assert f.read_text(encoding="utf-8") == reviewed
+    # a word the program cut itself: the user's line comes and goes, nothing is left behind
+    fixing.set_cuts(place, "W3/L2/1", [70, 140], "так", exact=True)
+    assert "#was#" not in f.read_text(encoding="utf-8") and fixing.cuts_exact(place) == {"W3/L2/1"}
+    fixing.set_cuts(place, "W3/L2/1", None)
+    assert f.read_text(encoding="utf-8") == reviewed
+    fixing.set_cuts(place, "W1/L1/1", None)  # (a line that is not the user's: there is nothing of his to take back)
+    assert f.read_text(encoding="utf-8") == reviewed
+
+
+def test_cuts_set_in_the_window_change_their_own_word_only(place):
+    """Cuts given by hand are the anchors the letter templates are learned from: one corrected
+    word moved the cuts of 22 others of a library of 195.  What the user sets in the window
+    stands exactly where he put it - and no other word is cut or judged differently for it,
+    neither in a library the program cut itself nor in one whose words have reviewed cuts."""
+    import inkwords
+    from handwriter.wordcut import cut_words
+    places.use(place)
+    f = place.harvest / "wordcuts.txt"
+
+    def cut() -> dict:
+        lib = inkwords.library()
+        cut_words(lib)
+        return {g.origin: (list(g.cuts), g.meta.get("cuts"), g.meta.get("fit"), g.meta.get("body")) for g in lib.glyphs}
+    a = cut()
+    assert all(v[1] == "auto" and len(v[0]) == len(t) - 1 for v, t in zip(a.values(), inkwords.WORDS))
+    x, y = "W3/L2/0", "W3/L2/2"
+    moved = [a[x][0][0], a[x][0][1] + 13, a[x][0][2]]  # (13 px: further than a cut by hand is moved to a thin place)
+    fixing.set_cuts(place, x, moved, "олош", exact=True)
+    b = cut()
+    assert b[x][0] == moved and b[x][1] == "hand" and b[x][2] != a[x][2]
+    assert {k: v for k, v in b.items() if k != x} == {k: v for k, v in a.items() if k != x}
+    fixing.restore_cuts(place, x)
+    assert cut() == a
+    # ... in a library with reviewed cuts: they anchor the templates (other words ARE cut by them)
+    f.write_text("".join(f"{o}: {' '.join(str(c - 4) for c in a[o][0])}  # ok\n" for o in (x, y)), encoding="utf-8")
+    c = cut()
+    assert c[x][1] == c[y][1] == "hand" and c != a
+    fixing.set_cuts(place, x, moved, "олош", exact=True)
+    d = cut()
+    assert d[x][0] == moved and d[x][1] == "hand"
+    assert {k: v for k, v in d.items() if k != x} == {k: v for k, v in c.items() if k != x}
+    fixing.set_cuts(place, x, [-1], "олош", exact=True)  # "do not take this word apart"
+    e = cut()
+    assert e[x] == ([], "bad", None, None)
+    assert {k: v for k, v in e.items() if k != x} == {k: v for k, v in c.items() if k != x}
+    assert fixing.restore_cuts(place, x) and cut() == c
+    # cuts that are no cuts of the word (too few, or not inside it) are said and not used
+    f.write_text(f"{x}: exact 40 30 900\n{y}: exact 50\n", encoding="utf-8")
+    lib, log = inkwords.library(), []
+    cut_words(lib, log=log)
+    assert sum("ignored" in ln for ln in log) == 2 and {g.origin: g.cuts for g in lib.glyphs} == {k: v[0] for k, v in a.items()}

@@ -26,7 +26,8 @@ from handwriter import places  # noqa: E402
 from handwriter.library import Library  # noqa: E402
 from handwriter.wordcut import footprint  # noqa: E402
 
-LINE = re.compile(r"^(\S+/L\d+/\d+)\s*:\s*(-?\d+(?:\s+\d+)*)\s*(?:#\s*(.*))?$")
+LINE = re.compile(r"^(\S+/L\d+/\d+)\s*:\s*((?:exact\s+)?-?\d+(?:\s+\d+)*)\s*(?:#\s*(.*))?$")
+WAS = "#was# "  # a line the user's cuts replaced (``fixing.set_cuts``): kept with its word
 HEAD = """# Letter cuts of the written words, checked by eye (see harvest/CUTS_REVIEW.md and python -m tools.word_sheets).
 # <word name>: cut positions in pixels from the left end of the ink of the upright word, one fewer
 # than the word has letters (apostrophes not counted);  ": -1" = the word must not be cut up.
@@ -45,11 +46,14 @@ def main() -> None:
     words = {g.origin: g for gs in lib.words.values() for g in gs}
     target = places.current().harvest / "wordcuts.txt"
     kept: dict[str, str] = {}
+    was: dict[str, str] = {}
     if target.exists():
         for line in target.read_text(encoding="utf-8-sig").splitlines():
             m = LINE.match(line.strip())
             if m:
                 kept[m.group(1)] = line.strip()
+            elif line.startswith(WAS) and LINE.match(line[len(WAS):].strip()):
+                was[LINE.match(line[len(WAS):].strip()).group(1)] = line.strip()
     seen_ok = seen_fix = frozen = 0
     reviewed: set[str] = set()
     for f in sorted((ROOT / "out" / "review").glob("cuts_part*.txt")):
@@ -80,7 +84,7 @@ def main() -> None:
             if not m:
                 print(f"{f.name}: cannot read: {s}")
                 continue
-            name, nums, note = m.group(1), [int(t) for t in m.group(2).split()], (m.group(3) or "").strip()
+            name, nums, note = m.group(1), [int(t) for t in m.group(2).split() if t != "exact"], (m.group(3) or "").strip()
             g = words.get(name)
             if g is None:
                 print(f"{f.name}: {name}: there is no such word (excluded?)")
@@ -101,7 +105,7 @@ def main() -> None:
     def order(name: str):
         page, line, item = name.split("/")
         return (page, int(line[1:]), int(item))
-    body = "\n".join(kept[k] for k in sorted(kept, key=order))
+    body = "\n".join((was[k] + "\n" if k in was else "") + kept[k] for k in sorted(kept, key=order))
     if dry:
         print(f"(dry run: {len(kept)} lines would be written)")
         return

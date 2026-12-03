@@ -563,7 +563,8 @@ def inspect_dialog(app, hit) -> None:
     elif o.kind == "assembled":
         ttk.Label(body, text="It was put together from these pieces. If one of them looks wrong - a letter that is not\n"
                              "really that letter, a stroke of a neighbour hanging on - forbid its letters: they are no\n"
-                             "longer taken for other words (the written word itself is still used whole).",
+                             "longer taken for other words (the written word itself is still used whole). Or open\n"
+                             "the word the piece comes from (Its letters...) and move the place where it is cut.",
                   justify="left").pack(anchor="w")
         grid = ttk.Frame(body)
         grid.pack(anchor="w", pady=6)
@@ -576,6 +577,15 @@ def inspect_dialog(app, hit) -> None:
                 tell(f"Done: \u00ab{letters}\u00bb of \u00ab{word}\u00bb is not reused any more. Render again to see the word written "
                      "from other pieces.")
             ttk.Button(grid, text="Do not reuse these letters", command=forbid).grid(row=r, column=2, sticky="e", pady=1)
+
+            def letters(origin=origin, word=word) -> None:
+                # the written word the piece comes from, in the editor of its letters (where it is cut)
+                from types import SimpleNamespace
+                tab = open_window(app).glyphs_tab
+                tab.go_to(SimpleNamespace(label="word", text=word, origin=origin))
+                if tab.glyph is not None and tab.glyph.origin == origin:
+                    tab.letters()
+            ttk.Button(grid, text="Its letters...", command=letters).grid(row=r, column=3, sticky="e", padx=(6, 0), pady=1)
     elif o.kind in ("written", "symbol"):
         page = o.origin.split("/")[0]
         ttk.Label(body, text=f"It is one of your own glyphs: {o.origin}  (page {page} of your template).", justify="left").pack(anchor="w")

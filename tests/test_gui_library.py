@@ -248,3 +248,110 @@ def test_the_rows_tab_picks_what_has_no_ink_lets_go_and_cuts(app):
         time.sleep(0.02)
     win.top.update()
     assert "touches no ink" in win.status.cget("text") and len(fixing.ink_cuts(place, "W2")) == 1 and not tab.dividing
+
+
+def test_the_letter_editor_moves_a_cut_and_remembers_it(app):
+    """"An editor for letter cuts inside words" (user, 2026-12-03): the word large, its letters in
+    colours, a line dragged with the mouse; what is saved stands in the library's wordcuts.txt,
+    exactly where it was put, and can be taken back."""
+    import inkwords
+    from handwriter.wordcut import cut_words
+    place = libraries.create("Anna")
+    places.use(place)
+    lib = inkwords.library()
+    cut_words(lib)
+    lib.save(place.library)
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(3)
+    win.top.update()
+    tab = win.glyphs_tab
+    tab.go_to(SimpleNamespace(label="word", text="олош", origin="W3/L2/0"))
+    assert tab.glyph.origin == "W3/L2/0" and tab.letters_button.instate(["!disabled"])
+    tab.letters()
+    d = tab.letters_dialog
+    d.top.withdraw()
+    was = list(tab.glyph.cuts)
+    assert d.cuts == was and d.chars == list("олош") and len(d.boxes) == 4 and not d.whole.get()
+    assert d.back_button.instate(["disabled"]) and d._cuts_to_save() is None
+    # the mouse takes hold of the second line and drags it 30 pixels to the right
+    x0, y0, x1, y1 = d.pic.line(d.cuts[1])
+    ym = (y0 + y1) / 2
+    xm = d.pic.x_of(d.cuts[1], ym)
+    assert d._near(xm + 3, ym) == 1 and d._near(xm + 40, ym) is None
+    d._press(SimpleNamespace(x=xm + 3, y=ym))
+    for step in (10, 20, 30):
+        d._move(SimpleNamespace(x=xm + 3 + step, y=ym))
+    d._release(SimpleNamespace(x=xm + 33, y=ym))
+    want = [was[0], was[1] + round(30 / d.scale), was[2]]
+    assert d.cuts == want and d.pic.cuts == want and d._cuts_to_save() == want and "Build library" in d.note.cget("text")
+    # a line cannot be dragged past its neighbour
+    d._press(SimpleNamespace(x=d.pic.x_of(d.cuts[0], ym), y=ym))
+    d._move(SimpleNamespace(x=d.pic.x_of(d.cuts[2], ym) + 50, y=ym))
+    d._release(SimpleNamespace(x=0, y=ym))
+    assert d.cuts[0] == d.cuts[1] - review_min() and d.cuts[1:] == want[1:]
+    d.cuts[0] = want[0]
+    d.boxes[3].set(True)  # ... and the last letter is not to be reused
+    d.save()
+    text = (place.harvest / "wordcuts.txt").read_text(encoding="utf-8")
+    assert f"W3/L2/0: exact {' '.join(map(str, want))}   # by the user олош" in text and "#was#" not in text
+    assert fixing.struck(place, "W3/L2/0") == {3} and win.pending == 1 and "Build library" in win.status.cget("text")
+    # opened again before the library is built: it shows what was saved, and it can be taken back
+    tab.letters()
+    d = tab.letters_dialog
+    d.top.withdraw()
+    assert d.cuts == want and d.boxes[3].get() and d.back_button.instate(["!disabled"]) and d._cuts_to_save() is None
+    d.whole.set(True)  # "do not take this word apart"
+    d._draw()
+    assert d._cuts_to_save() == [-1] and "only written as a whole" in d.note.cget("text")
+    d._press(SimpleNamespace(x=d.pic.x_of(d.cuts[1], ym), y=ym))
+    assert d.drag is None  # (no line is dragged then)
+    d.save()
+    assert fixing.cuts_by_hand(place)["W3/L2/0"] == [-1] and "W3/L2/0" in fixing.cuts_exact(place)
+    tab.letters()
+    d = tab.letters_dialog
+    d.top.withdraw()
+    assert d.whole.get() and d._cuts_to_save() is None
+    d.take_back()
+    assert "W3/L2/0" not in fixing.cuts_by_hand(place) and "taken back" in win.status.cget("text")
+
+
+def review_min() -> int:
+    from handwriter import review
+    return review.LETTER_MIN
+
+
+def test_inspect_leads_to_the_letters_of_the_word_a_piece_comes_from(app):
+    """A word on a rendered page that was put together wrongly: Inspect names its pieces, and
+    "Its letters..." opens the written word a piece was taken from, where its cuts can be moved."""
+    import inkwords
+    from handwriter import review
+    from handwriter.wordcut import cut_words
+    place = libraries.create("Anna")
+    places.use(place)
+    lib = inkwords.library()
+    cut_words(lib)
+    lib.save(place.library)
+    made = SimpleNamespace(label="word", text="лош", origin="", source="template", ox=0, oy=60, a=np.ones((80, 240), np.float32),
+                           meta={"assembled": True, "units": [("шло", "W3/L1/1", 1, 2), ("олош", "W3/L2/0", 2, 4)]})
+    gui_library.inspect_dialog(app, review.Hit(made, (2.0, 5.0, 4.0, 6.0), 3))
+    app.root.update()
+
+    def widgets(w):
+        yield w
+        for c in w.winfo_children():
+            yield from widgets(c)
+    top = next(w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel" and w.title() == "Where this comes from")
+    top.withdraw()
+    buttons = [w for w in widgets(top) if w.winfo_class() == "TButton" and w.cget("text") == "Its letters..."]
+    assert len(buttons) == 2  # one for every piece
+    buttons[1].invoke()
+    win = app.library_window
+    win.top.withdraw()
+    d = win.glyphs_tab.letters_dialog
+    d.top.withdraw()
+    assert d.g.origin == "W3/L2/0" and d.chars == list("олош") and win.tabs.index("current") == 3
+    assert win.glyphs_tab.kind.get() == "words" and win.glyphs_tab.glyph.origin == "W3/L2/0"
+    d.top.destroy()
+    top.destroy()
+

@@ -6,7 +6,8 @@ of these files.
     exclude.txt      a glyph (a symbol, a written word) that must not be used at all
     badletters.txt   letters of a written word that must not be reused in other words
                      (works at once: the renderer reads it at every start)
-    wordcuts.txt     where the letters of a written word are cut apart
+    wordcuts.txt     where the letters of a written word are cut apart (``set_cuts``; the line it
+                     replaces is kept as ``#was# ...`` and comes back with ``restore_cuts``)
     edits/           ink erased from a glyph by hand (one mask per glyph)
     <page>.txt       which pieces of ink are which symbol (``assign``, ``junk``)
     cuts.txt         where one piece of ink is two things that touch (``cut_ink``): the page is
@@ -121,28 +122,90 @@ def _forget_letters() -> None:
 
 # ---- where a written word is cut into its letters -------------------------------------------------
 
+from .wordcut import EXACT, WAS  # noqa: E402  ("exact": set in the window; "#was# ": the line that one replaced)
+
+
+def _cut_line(ln: str) -> tuple[str, list[int], bool] | None:
+    """(word name, cuts, exact) of a line of wordcuts.txt, or None if it is none."""
+    body = ln.split("#")[0].strip()
+    if ":" not in body:
+        return None
+    key, vals = body.rsplit(":", 1)
+    toks = vals.split()
+    exact = bool(toks) and toks[0] == EXACT
+    try:
+        return key.strip(), [int(v) for v in toks[1 if exact else 0:]], exact
+    except ValueError:
+        return None
+
+
 def cuts_by_hand(place: Place) -> dict[str, list[int]]:
-    out: dict[str, list[int]] = {}
-    for ln in _lines(place.harvest / "wordcuts.txt"):
-        body = ln.split("#")[0].strip()
-        if ":" in body:
-            key, vals = body.rsplit(":", 1)
-            try:
-                out[key.strip()] = [int(v) for v in vals.split()]
-            except ValueError:
-                pass
-    return out
+    """Word name -> the cuts ``harvest/wordcuts.txt`` gives it (``[-1]``: not to be taken apart)."""
+    return {c[0]: c[1] for c in map(_cut_line, _lines(place.harvest / "wordcuts.txt")) if c is not None}
 
 
-def set_cuts(place: Place, origin: str, cuts: list[int] | None, text: str = "") -> None:
-    """The columns (in the glyph's own picture) at which the written word ``origin`` is cut between
-    its letters - one fewer than it has letters; ``[-1]`` says "do not take this word apart";
-    ``None`` takes the user's cuts back (the program's own are used again).  Next build."""
+def cuts_exact(place: Place) -> set[str]:
+    """The words whose cuts were set in the window (they stand exactly, and for that word alone)."""
+    return {c[0] for c in map(_cut_line, _lines(place.harvest / "wordcuts.txt")) if c is not None and c[2]}
+
+
+def cuts_by_user(place: Place, origin: str) -> bool:
+    """Did the user set the cuts of this word in the window (``set_cuts``)?  Then ``restore_cuts``
+    has something to take back."""
+    return any(_key(ln) == origin and BY_USER in ln.partition("#")[2] for ln in _lines(place.harvest / "wordcuts.txt"))
+
+
+def set_cuts(place: Place, origin: str, cuts: list[int] | None, text: str = "", exact: bool = False) -> None:
+    """Where the written word ``origin`` is cut between its letters: columns of its UPRIGHT picture
+    (``wordcut.upright``), counted from the left end of its ink - one fewer than it has letters;
+    ``[-1]`` says "do not take this word apart"; ``None`` takes the user's cuts back
+    (``restore_cuts``).  ``exact`` - what the window writes: the cuts stand exactly there, and no
+    other word is cut differently because of them; otherwise the build moves each to the cheapest
+    column within a few pixels and learns its letter templates from the word, as it does with the
+    cuts of the author's file.  Next build.
+
+    Nothing reviewed is lost: a line that was not written here (the author's file holds the cuts
+    of every word, checked by eye) is kept above the new one as ``#was# <line>``."""
+    if cuts is None:
+        restore_cuts(place, origin)
+        return
     f = place.harvest / "wordcuts.txt"
-    lines = [ln for ln in _lines(f) if _key(ln) != origin]
-    if cuts is not None:
-        lines.append(f"{origin}: {' '.join(str(int(c)) for c in cuts)}   # {BY_USER} {text}".rstrip())
-    _write(f, lines)
+    nums = " ".join(str(int(c)) for c in cuts)
+    new = f"{origin}: {EXACT + ' ' if exact else ''}{nums}   # {BY_USER} {text}".rstrip()
+    lines = _lines(f)
+    kept = any(ln.startswith(WAS) and _key(ln[len(WAS):]) == origin for ln in lines)
+    out, done = [], False
+    for ln in lines:
+        if _key(ln) != origin:
+            out.append(ln)
+        elif not done:
+            if not kept and BY_USER not in ln.partition("#")[2]:
+                out.append(WAS + ln)
+            out.append(new)
+            done = True
+    if not done:
+        out.append(new)
+    _write(f, out)
+
+
+def restore_cuts(place: Place, origin: str) -> bool:
+    """Take the user's cuts of the word ``origin`` back: the line his replaced is there again, or -
+    if there was none - the program cuts the word itself again.  True if there was something to
+    take back.  Next build."""
+    f = place.harvest / "wordcuts.txt"
+    lines = _lines(f)
+    out, changed = [], False
+    for ln in lines:
+        if ln.startswith(WAS) and _key(ln[len(WAS):]) == origin:
+            out.append(ln[len(WAS):])
+            changed = True
+        elif _key(ln) == origin and BY_USER in ln.partition("#")[2]:
+            changed = True
+        else:
+            out.append(ln)
+    if changed:
+        _write(f, out)
+    return changed
 
 
 # ---- ink erased from a glyph ----------------------------------------------------------------------

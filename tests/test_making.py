@@ -148,3 +148,51 @@ def test_a_click_on_a_rendered_page_finds_the_glyph_and_where_it_comes_from():
     assert review.origin_of(made).kind == "made" and review.origin_of(made).origin == ""
     whole = glyph("word", 300, 120, text="задача", origin="W1/L1/0")
     assert review.origin_of(whole).kind == "written" and review.origin_of(whole).origin == "W1/L1/0"
+
+
+def test_the_letters_of_a_written_word_are_shown_as_the_renderer_takes_them(place):
+    """The picture of the letter editor: every letter's ink in its colour, a cut as a line that
+    leans like the writing; from a point of the picture to a cut and back."""
+    import inkwords
+    from handwriter.wordcut import cut_words
+    places.use(place)
+    lib = inkwords.library()
+    cut_words(lib)
+    g = lib.words["олош"][0]
+    pic = review.letters_picture(g, scale=1.5)
+    assert pic.ok and pic.chars == list("олош") and pic.cuts == g.cuts and pic.starved == [] and pic.tied == []
+    assert pic.span[0] == 0 and pic.span[1] > g.cuts[-1]
+    for c in pic.cuts:  # a cut is a line: lower down it lies further left, and every point of it is that cut
+        x0, y0, x1, y1 = pic.line(c)
+        assert y1 > y0 and abs((x0 - x1) - 0.5 * (y1 - y0)) < 1e-6
+        assert pic.cut_at(x0, y0) == pic.cut_at(x1, y1) == pic.cut_at((x0 + x1) / 2, (y0 + y1) / 2) == c
+    assert pic.limits(1) == (g.cuts[0] + review.LETTER_MIN, g.cuts[2] - review.LETTER_MIN)
+    assert pic.limits(0)[0] == review.LETTER_MIN and pic.limits(2)[1] == pic.span[1] - review.LETTER_MIN
+    centres = [pic.centre(k) for k in range(4)]
+    assert centres == sorted(centres) and 0 < centres[0] and centres[-1] < pic.image.width
+    # the ink right above the middle of every letter has that letter's colour
+    rgb = np.asarray(pic.image).astype(int)
+    y_line = int((pic.oy + pic.pad) * pic.scale)
+
+    def colour_near(k: int) -> tuple:
+        x = int(pic.centre(k))
+        col = rgb[y_line - 40:y_line + 4, x - 30:x + 30].reshape(-1, 3)
+        dark = col[col.sum(1) < 600]  # (ink, not paper)
+        best = min(review.COLOURS[:4], key=lambda c: np.abs(dark - np.array(c)).sum(1).mean())
+        return best
+    assert [colour_near(k) for k in range(4)] == review.COLOURS[:4]
+    # a cut moved to the right gives the letter before it more ink
+    def ink_of(p, k: int) -> int:
+        a = np.asarray(p.image).astype(int)
+        return int((np.abs(a - np.array(review.COLOURS[k])).sum(2) < 60).sum())
+    moved = review.letters_picture(g, [g.cuts[0], g.cuts[1] + 25, g.cuts[2]], scale=1.5)
+    assert moved.ok and ink_of(moved, 1) > ink_of(pic, 1) + 50 and ink_of(moved, 2) < ink_of(pic, 2) - 50
+    assert ink_of(moved, 0) == ink_of(pic, 0) and ink_of(moved, 3) == ink_of(pic, 3)
+    # cuts that are none, and a word that has none: shown, said, never an error
+    none = review.letters_picture(g, [300, 200, 100])
+    assert not none.ok and none.image.size[0] > 0
+    g.cuts = []
+    start = review.proposed_cuts(g)
+    assert len(start) == 3 and start == sorted(start) and review.letters_picture(g, start).ok
+    one = inkwords.word("о", "W3/L9/0")
+    assert review.proposed_cuts(one) == [] and review.letters_picture(one, []).chars == ["о"]

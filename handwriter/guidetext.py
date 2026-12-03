@@ -101,7 +101,11 @@ what they should be: half a letter, two letters in one, a neighbour's stroke han
 - *Do not use*: the glyph is left out of the library (the others of its kind are used instead).
 - *Erase ink*: paint over the ink that does not belong to the glyph (a stroke of the next letter, a speck), \
 then *Save*.
-- For a written word, *Letters* lets you forbid single letters of it to be reused in other words - the word \
-itself is still written whole.
+- For a written word, *Letters...* shows how it is taken apart: every letter's ink in its own colour, and \
+the places where it is cut as lines. A word that was not in your template is written from such letters, so a \
+letter that carries a piece of its neighbour, or lost a piece to it, shows up in other words. **Drag a line** \
+to move a cut - the colours show what each letter gets; tick a letter to keep it out of other words \
+altogether. The word itself is always written whole, as you wrote it. Moving the cuts of one word changes \
+nothing about any other word; *Take my cuts back* undoes it.
 Changes take effect when the library is built again (*Build library*); forbidden letters work at once.
 """

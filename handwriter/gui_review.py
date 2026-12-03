@@ -720,37 +720,208 @@ class GlyphsTab:
         self._show_glyph()
 
     def letters(self) -> None:
+        """The letters of the written word that is shown: where it is cut, which are not reused."""
         g = self.glyph
         if g is None or g.label != "word":
             return
-        tk, ttk = self.win.tk, self.win.ttk
-        place = self.win.place
-        chars = [c for c in g.text if c not in "'’ʼ"]
-        now = fixing.struck(place, g.origin)
-        top = tk.Toplevel(self.win.top)
-        top.title(f"Letters of \"{g.text}\"")
-        top.transient(self.win.top)
-        ttk.Label(top, text="Tick the letters of this written word that must NOT be reused in other words\n"
-                            "(a badly formed letter, half a letter, one that carries its neighbour's stroke).\n"
-                            "The word itself is still written whole. This works at once, without building.",
-                  justify="left", padding=10).pack(anchor="w")
-        row = ttk.Frame(top, padding=(10, 0))
-        row.pack(anchor="w")
-        boxes = []
-        for k, ch in enumerate(chars):
-            v = tk.BooleanVar(value=k in now)
-            ttk.Checkbutton(row, text=ch, variable=v).grid(row=0, column=k, padx=3)
-            boxes.append(v)
+        self.letters_dialog = LettersDialog(self.win, g)
 
-        def done() -> None:
-            want = {k for k, v in enumerate(boxes) if v.get()}
-            if want - now:
-                fixing.strike(place, g.origin, want - now, "the user does not want these letters reused")
-            if now - want:
-                fixing.unstrike(place, g.origin, now - want)
-            top.destroy()
-            self.win.say("Saved: it counts from the next render on.")
+
+class LettersDialog:
+    """The letters of a written word.
+
+    A word the user wrote is reused letter by letter in other words; where each letter ends was
+    found by the program when the library was built.  Here the word is shown with every letter's
+    ink in its own colour - the ink the renderer takes for that letter - and the places where it
+    is cut as lines that lean like the writing.  A line is dragged with the mouse; the colours
+    follow when it is let go.  Under every letter a tick keeps it from being reused at all.
+
+    Saved cuts go into the library's ``harvest/wordcuts.txt`` (``fixing.set_cuts``, exact) and
+    count from the next build; ticks into ``badletters.txt`` and count at once."""
+
+    WIDEST, TALLEST = 1000, 430  # the picture of the word, at most (pixels of the screen)
+    GRIP = 9  # this near to a line the mouse takes hold of it
+
+    def __init__(self, win, g):
+        from PIL import ImageTk
+        self.win, self.g, self.place = win, g, win.place
+        self.ImageTk = ImageTk
+        tk, ttk = win.tk, win.ttk
+        place = self.place
+        first = review.letters_picture(g, [], 1.0)  # (only for its size and its letters)
+        self.chars = first.chars
+        n = len(self.chars)
+        by_hand = fixing.cuts_by_hand(place).get(g.origin)
+        self.mine = fixing.cuts_by_user(place, g.origin)
+        built = list(g.cuts) if len(g.cuts) == n - 1 else None
+        if self.mine and by_hand is not None and by_hand != [-1] and len(by_hand) == n - 1:
+            start = list(by_hand)  # what he saved before, built into the library or not yet
+        else:
+            start = built if built is not None else review.proposed_cuts(g)
+        whole = by_hand == [-1] if self.mine else g.meta.get("cuts") == "bad"
+        # as it stands: (written whole only, cuts) - None for a word the library has no cuts for
+        self.before = (whole, list(start) if (built is not None or self.mine) and not whole else None)
+        self.cuts = list(start)
+        self.struck = fixing.struck(place, g.origin)
+        self.scale = max(0.5, min(1.6, self.WIDEST / first.image.width, self.TALLEST / first.image.height))
+        self.drag: int | None = None
+        self._tk = None
+        top = self.top = tk.Toplevel(win.top)
+        top.title(f"Letters of \"{g.text}\"")
+        top.transient(win.top)
+        ttk.Label(top, justify="left", padding=(10, 10, 10, 4), text=(
+            "Every letter of this written word has its own colour: that is the ink taken when the letter is used in another word.\n"
+            "  -  Drag a line to move the place where two letters are parted. The colours follow when you let go.\n"
+            "  -  Tick a letter under the word to keep it out of other words (a badly formed letter, half a letter).\n"
+            "The word itself is always written whole as you wrote it.")).pack(anchor="w")
+        self.pic = review.letters_picture(g, self.cuts, self.scale)
+        w, h = self.pic.image.size
+        self.canvas = tk.Canvas(top, width=w, height=h + 44, background="white", highlightthickness=1, highlightbackground="#bbb")
+        self.canvas.pack(padx=10)
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._move)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Motion>", self._hover)
+        self.boxes = []
+        self.box_items = []
+        from tkinter import font as tkfont
+        self._font = tkfont.nametofont("TkDefaultFont").copy()
+        self._font.configure(size=13, weight="bold")
+        for k, ch in enumerate(self.chars):
+            v = tk.BooleanVar(value=k in self.struck)
+            r, gr, b = review.COLOURS[k % len(review.COLOURS)]
+            box = tk.Checkbutton(self.canvas, text=ch, variable=v, background="white", activebackground="white",
+                                 foreground=f"#{r:02x}{gr:02x}{b:02x}", activeforeground=f"#{r:02x}{gr:02x}{b:02x}",
+                                 selectcolor="white", font=self._font, borderwidth=0, highlightthickness=0,
+                                 command=self._say)
+            self.boxes.append(v)
+            self.box_items.append(self.canvas.create_window(0, h + 22, window=box))
+        self.whole = tk.BooleanVar(value=whole)
+        ttk.Checkbutton(top, text="Do not take this word apart: none of its letters goes into other words",
+                        variable=self.whole, command=self._draw).pack(anchor="w", padx=10, pady=(6, 0))
+        self.note = ttk.Label(top, text="", foreground="#b05a00", wraplength=max(w, 520), justify="left", padding=(10, 4))
+        self.note.pack(anchor="w")
         bar = ttk.Frame(top, padding=10)
         bar.pack(fill="x")
-        ttk.Button(bar, text="Save", command=done).pack(side="right")
+        self.back_button = ttk.Button(bar, text="Take my cuts back", command=self.take_back)
+        self.back_button.pack(side="left")
+        if not self.mine:
+            self.back_button.state(["disabled"])
+        ttk.Button(bar, text="Save", command=self.save).pack(side="right")
         ttk.Button(bar, text="Cancel", command=top.destroy).pack(side="right", padx=6)
+        top.bind("<Escape>", lambda e: top.destroy())
+        self._draw()
+
+    # ---- what is shown --------------------------------------------------------------------------------
+    def _draw(self) -> None:
+        """The word with the cuts as they are now: the colours are worked out anew."""
+        self.pic = review.letters_picture(self.g, self.cuts, self.scale)
+        self._tk = self.ImageTk.PhotoImage(self.pic.image)
+        c = self.canvas
+        c.delete("pic")
+        c.create_image(0, 0, image=self._tk, anchor="nw", tags="pic")
+        self._lines()
+        for k, item in enumerate(self.box_items):
+            c.coords(item, self.pic.centre(k), self.pic.image.height + 22)
+        self._say()
+
+    def _lines(self) -> None:
+        c = self.canvas
+        c.delete("cut")
+        off = self.whole.get()
+        for k, cut in enumerate(self.cuts):
+            x0, y0, x1, y1 = self.pic.line(cut)
+            tied = k in self.pic.tied
+            c.create_line(x0, y0, x1, y1, fill="white", width=5, tags=("cut", f"halo{k}"))
+            c.create_line(x0, y0, x1, y1, fill="#b0b0b0" if off else ("#d00000" if k == self.drag else "black"), width=2,
+                          dash=(4, 3) if off or tied else None, tags=("cut", f"cut{k}"))
+            c.create_polygon(x0 - 6, y0 - 9, x0 + 6, y0 - 9, x0, y0, fill="#b0b0b0" if off else "black", tags=("cut", f"knob{k}"))
+
+    def _say(self) -> None:
+        """Under the picture: what the program itself holds against a letter, what is still to be saved."""
+        words = []
+        if self.whole.get():
+            words.append("This word is only written as a whole.")
+        else:
+            if not self.pic.ok and len(self.chars) > 1:
+                words.append("The word cannot be taken apart at these places: move the lines.")
+            for k in self.pic.starved:
+                words.append(f"The {self._nth(k)} letter ({self.chars[k]}) holds too little ink of its own here: the program "
+                             "will not reuse it. Move the lines beside it, or leave it.")
+            if self.pic.tied:
+                words.append("A broken line: there two letters share their ink (loops that run into each other), and the "
+                             "word is never taken apart between them.")
+        if self._cuts_to_save() is not None:
+            words.append("Moved cuts count after the next Build library.")
+        self.note.configure(text="\n".join(words))
+
+    @staticmethod
+    def _nth(k: int) -> str:
+        return {0: "1st", 1: "2nd", 2: "3rd"}.get(k, f"{k + 1}th")
+
+    # ---- dragging a cut ---------------------------------------------------------------------------------
+    def _near(self, x: float, y: float) -> int | None:
+        best = None
+        for k, cut in enumerate(self.cuts):
+            d = abs(self.pic.x_of(cut, y) - x)
+            if d <= self.GRIP and (best is None or d < best[0]):
+                best = (d, k)
+        return None if best is None else best[1]
+
+    def _hover(self, e) -> None:
+        on = not self.whole.get() and self._near(e.x, e.y) is not None
+        self.canvas.configure(cursor="sb_h_double_arrow" if on else "")
+
+    def _press(self, e) -> None:
+        self.drag = None if self.whole.get() else self._near(e.x, e.y)
+        if self.drag is not None:
+            self._held = e.x - self.pic.x_of(self.cuts[self.drag], e.y)
+            self._lines()
+
+    def _move(self, e) -> None:
+        k = self.drag
+        if k is None:
+            return
+        lo, hi = self.pic.limits(k, self.cuts)
+        self.cuts[k] = int(min(max(self.pic.cut_at(e.x - self._held, e.y), lo), hi))
+        x0, y0, x1, y1 = self.pic.line(self.cuts[k])
+        for tag in (f"halo{k}", f"cut{k}"):
+            self.canvas.coords(tag, x0, y0, x1, y1)
+        self.canvas.coords(f"knob{k}", x0 - 6, y0 - 9, x0 + 6, y0 - 9, x0, y0)
+
+    def _release(self, e) -> None:
+        if self.drag is not None:
+            self.drag = None
+            self._draw()
+
+    # ---- saving -----------------------------------------------------------------------------------------
+    def _cuts_to_save(self) -> list[int] | None:
+        """The cuts that differ from what stands (``[-1]``: written whole only), or None."""
+        whole0, cuts0 = self.before
+        if self.whole.get():
+            return None if whole0 else [-1]
+        if len(self.chars) < 2:
+            return [] if whole0 else None
+        return None if (not whole0 and cuts0 == self.cuts) else list(self.cuts)
+
+    def save(self) -> None:
+        place, g = self.place, self.g
+        want = {k for k, v in enumerate(self.boxes) if v.get()}
+        if want - self.struck:
+            fixing.strike(place, g.origin, want - self.struck, "the user does not want these letters reused")
+        if self.struck - want:
+            fixing.unstrike(place, g.origin, self.struck - want)
+        cuts = self._cuts_to_save()
+        if cuts is not None:
+            fixing.set_cuts(place, g.origin, cuts, g.text, exact=True)
+            self.win.changed()
+        self.top.destroy()
+        self.win.say("Saved. " + ("The cuts count after the next Build library; ticked letters at once."
+                                  if cuts is not None else "It counts from the next render on."))
+
+    def take_back(self) -> None:
+        """The cuts the user gave this word before are dropped: what stood in their place stands again."""
+        if fixing.restore_cuts(self.place, self.g.origin):
+            self.win.changed()
+        self.top.destroy()
+        self.win.say("Your cuts of this word were taken back. It counts after the next Build library.")
