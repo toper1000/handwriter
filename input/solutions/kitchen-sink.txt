@@ -1,0 +1,20 @@
+# Перевірка всіх конструкцій
+
+Нехай $\xi \sim N(a; \sigma^2)$, тоді $P(|\xi - a| < 3\sigma) \approx 0{,}9973$ і $\bar{A} \cup B \ne \varnothing$.
+
+$$\binom{n}{k} = \frac{n!}{k!(n-k)!}, \quad \hat{p} = \frac{m}{n}, \quad \tilde{x} \in [a; b], \quad \vec{a} \perp \vec{b}$$
+
+$$\overline{A + B} = \bar{A} \cdot \bar{B}, \quad \Omega \setminus A, \quad A \subset B, \quad \omega \in \Omega, \quad \forall x \; \exists y$$
+
+$$\sqrt[3]{x} + \sqrt{\frac{a}{b}} \ge 0, \quad y'' + 2y' = 0, \quad \frac{\partial z}{\partial x} = 2x, \quad 90^\circ, \quad 12{,}5\%$$
+
+$$\begin{cases} x + y = 1 \\ x - y = 0 \end{cases} \Rightarrow x = y = \frac{1}{2} \text{ при } t \to \infty$$
+
+$$\prod_{i=1}^{n} p_i \le \max_{i} p_i, \quad \iint_D f(x, y)\,dx\,dy, \quad \left[\frac{t^2}{2}\right]_a^b, \quad \ln|x| + C, \quad \tg \alpha = \ctg \beta$$
+
+| $X$ | $0$ | $1$ |
+| $P$ | $q$ | $p$ |
+
+[space 5]
+
+\underline{Відповідь: $\rho = 0{,}5$.}

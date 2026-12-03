@@ -1,0 +1,64 @@
+# № 1
+
+У першій урні 3 білі і 7 чорних куль, у другій – 6 білих і 4 чорні. Навмання вибирають урну і виймають кулю. Вона біла. Яка ймовірність того, що її взято з другої урни?
+
+Гіпотези $H_1$, $H_2$ – вибрано першу, другу урну: $P(H_1) = P(H_2) = 0{,}5$. Подія $A$ – вийнято білу кулю.
+
+$$P(A|H_1) = \frac{3}{10} = 0{,}3, \quad P(A|H_2) = \frac{6}{10} = 0{,}6$$
+
+$$P(A) = \sum_{i=1}^{2} P(H_i)P(A|H_i) = 0{,}5 \cdot 0{,}3 + 0{,}5 \cdot 0{,}6 = 0{,}45$$
+
+За формулою Байєса:
+
+$$P(H_2|A) = \frac{P(H_2)P(A|H_2)}{P(A)} = \frac{0{,}3}{0{,}45} = \frac{2}{3} \approx 0{,}667$$
+
+\underline{Відповідь: $\frac{2}{3}$.}
+
+[newpage]
+
+# № 2
+
+Величина $\xi$ задана рядом розподілу:
+
+| $x_i$ | $-1$ | $0$ | $2$ | $5$ |
+| $p_i$ | $0{,}1$ | $0{,}3$ | $0{,}4$ | $0{,}2$ |
+
+$$M\xi = \sum x_i p_i = -1 \cdot 0{,}1 + 0 \cdot 0{,}3 + 2 \cdot 0{,}4 + 5 \cdot 0{,}2 = 1{,}7$$
+
+$$M\xi^2 = 1 \cdot 0{,}1 + 4 \cdot 0{,}4 + 25 \cdot 0{,}2 = 6{,}7$$
+
+$$D\xi = M\xi^2 - (M\xi)^2 = 6{,}7 - 2{,}89 = 3{,}81, \quad \sigma = \sqrt{3{,}81} \approx 1{,}95$$
+
+Нехай $\eta \sim N(a; \sigma^2)$, де $a = 10$, $\sigma = 2$. Тоді
+
+$$P(8 < \eta < 14) = \Phi\left(\frac{14 - 10}{2}\right) - \Phi\left(\frac{8 - 10}{2}\right) = \Phi(2) + \Phi(1)$$
+
+$$\Phi(2) + \Phi(1) \approx 0{,}4772 + 0{,}3413 = 0{,}8185$$
+
+\underline{Відповідь: $M\xi = 1{,}7$; $D\xi = 3{,}81$; $P \approx 0{,}8185$.}
+
+[newpage]
+
+# № 3
+
+Для подій $A, B \subset \Omega$:
+
+$$\overline{A \cup B} = \bar{A} \cap \bar{B}, \quad A \setminus B = A \cap \bar{B}$$
+
+Якщо $A \cap B = \varnothing$, то $P(A \cup B) = P(A) + P(B)$.
+
+Оцінка $\hat{p} = \frac{m}{n}$: для $\forall \varepsilon > 0$
+
+$$\lim_{n \to \infty} P(|\hat{p} - p| < \varepsilon) = 1$$
+
+Знайдемо точки, де $f'(x) = 0$:
+
+$$f(x) = x^2 e^{-\lambda x}, \quad f'(x) = (2x - \lambda x^2) e^{-\lambda x}$$
+
+$$f'(x) = 0 \Rightarrow x_1 = 0, \quad x_2 = \frac{2}{\lambda}$$
+
+$$\int_0^{\pi} \sin x \,dx = \left. -\cos x \right|_0^{\pi} = 1 + 1 = 2$$
+
+$$\alpha + \beta + \gamma = 180^\circ, \quad \omega = 2\pi\nu, \quad \Delta y \approx y' \Delta x$$
+
+$$\lim_{x \to 0} \frac{\sin x}{x} = 1, \quad \ln(1 + x) \sim x, \quad x \in [0; +\infty)$$

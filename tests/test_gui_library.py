@@ -1,0 +1,250 @@
+"""The window "Libraries" (``handwriter/gui_library.py``, ``gui_review.py``): it opens on no
+library and on a new one, shows the template pages with their pictures, takes photos, and its
+review tabs record what the user does.  (Analysis and building themselves are tested without the
+window; a photo is not analysed here.)"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from handwriter import fixing, gui, gui_library, libraries, making, places
+import inkpage
+
+
+@pytest.fixture()
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("HANDWRITER_LIBRARIES", str(tmp_path / "libraries"))
+    monkeypatch.delenv("HANDWRITER_LIBRARY", raising=False)
+    monkeypatch.setattr(places, "_current", None)
+    monkeypatch.setattr(gui, "SETTINGS", tmp_path / "gui.json")
+    try:
+        root, app = gui.create()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no display: {e}")
+    root.withdraw()
+    yield app
+    places.use(None)
+    try:
+        root.destroy()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def test_the_guide_has_a_picture_of_every_template_page():
+    index = gui_library.guide_index()
+    for p in making.template_pages(extras=True):
+        assert p.id in index, p.id
+        f = gui_library.GUIDE / index[p.id].get("file", f"{p.id}.png")
+        assert f.exists() and f.stat().st_size > 5000, f
+        assert index[p.id]["n_rows"] == len(p.rows) - 1  # (the pictures are those of the template as it is now)
+
+
+def test_the_window_opens_without_a_library_and_makes_one(app, tmp_path, monkeypatch):
+    assert "no library yet" in app.library_label.cget("text")
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    assert win.place is None and "No library yet" in win.about.cget("text")
+    assert win.names.size() == 0 and len(win.pages.get_children()) == 15
+    for t in range(4):  # every tab can be looked at with nothing there
+        win.tabs.select(t)
+        win.top.update()
+    # New...
+    monkeypatch.setattr(win.simpledialog, "askstring", lambda *a, **k: "Anna")
+    win.new()
+    assert win.place is not None and win.place.name == "Anna" and [p.name for p in places.everything()] == ["Anna"]
+    assert win.names.get(0).endswith("Anna") and "not built yet" in win.about.cget("text")
+    # a photo for the page that is picked, and several named after their pages
+    shot = tmp_path / "IMG_7.jpg"
+    shot.write_bytes(b"not really a photo")
+    monkeypatch.setattr(win.messagebox, "askokcancel", lambda *a, **k: True)
+    monkeypatch.setattr(win.messagebox, "showinfo", lambda *a, **k: None)
+    win.pages.selection_set("W3")
+    monkeypatch.setattr(win.filedialog, "askopenfilename", lambda **k: str(shot))
+    win.add_photo()
+    named = []
+    for name in ("W1.jpg", "a2_1.jpg", "holiday.jpg"):
+        f = tmp_path / name
+        f.write_bytes(b"x")
+        named.append(str(f))
+    monkeypatch.setattr(win.filedialog, "askopenfilenames", lambda **k: named)
+    win.add_photos()
+    assert making.photos(win.place) == {"W3": "W3.jpg", "W1": "W1.jpg", "A2": "A2.jpg"}
+    assert win.pages.item("W3", "values")[1] == "yes" and win.pages.item("W2", "values")[1] == "-"
+    assert win.pages.item("A2", "values")[2] == "not analysed yet"
+    # the page shows what to write (its picture); nothing is built, so the main window has nothing to write with
+    win.pages.selection_set("A7")
+    win.top.update()
+    assert win.page_view.img is not None and "A7" in win.page_title.cget("text")
+    assert win.use_button.instate(["disabled"])
+    # rename, put away
+    monkeypatch.setattr(win.simpledialog, "askstring", lambda *a, **k: "Anna K")
+    win.rename()
+    assert [p.name for p in places.everything()] == ["Anna K"]
+    win.delete()
+    assert places.everything() == [] and win.place is None and (tmp_path / "libraries" / libraries.TRASH).is_dir()
+    assert gui_library.open_window(app) is win  # one window per main window
+
+
+def test_the_review_tabs_record_what_the_user_does(app, monkeypatch):
+    place = libraries.create("Anna")
+    # a built library of two glyphs, as the Glyphs tab finds it
+    from handwriter.library import Glyph, Library
+    lib = Library()
+    a = np.zeros((60, 50), np.float32)
+    a[10:50, 20:28] = 1.5
+    lib.add(Glyph(0, "1", 0, "template", "A1/L1/3", 20, 50, 8, 40, 0, a=a.copy()))
+    word = np.zeros((80, 200), np.float32)
+    word[20:70, 10:190] = 1.2
+    lib.add(Glyph(0, "word", 0, "template", "W3/L2/1", 0, 70, 180, 50, 0, text="так", a=word))
+    lib.save(place.library)
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(3)
+    win.top.update()
+    tab = win.glyphs_tab
+    assert tab.keys == ["1"] and len(tab.glyphs) == 1 and tab.glyph.origin == "A1/L1/3"
+    tab.toggle_use()
+    assert fixing.excluded(place) == {"A1/L1/3"} and win.pending == 1 and "correction" in win.about.cget("text")
+    tab.toggle_use()
+    assert fixing.excluded(place) == set()
+    # erase: paint over a corner of the stroke, save
+    tab.toggle_erase()
+    tab._paint(SimpleNamespace(x=4 + (10 + 22) * tab.zoom, y=4 + (10 + 12) * tab.zoom))
+    tab.save_erase()
+    mask = fixing.erased(place, "A1/L1/3")
+    assert mask is not None and mask[12, 22] and not mask[45, 22] and not mask[12, 5]  # only ink, only where painted
+    # words: the letters of one
+    tab.kind.set("words")
+    tab._fill_list()
+    assert tab.keys == ["так"] and tab.glyph.label == "word" and tab.letters_button.instate(["!disabled"])
+    fixing.strike(place, "W3/L2/1", [1])
+    assert fixing.struck(place, "W3/L2/1") == {1}
+    # the Rows tab with nothing analysed says so and does not fall over
+    win.tabs.select(2)
+    win.top.update()
+    assert "Nothing analysed yet" in win.rows_tab.count.cget("text")
+    win.rows_tab.go_to("A1", 3)  # (asked for from a glyph of a page that is not analysed here)
+    assert "not one of this library" in win.status.cget("text")
+
+
+def test_a_click_on_a_rendered_page_opens_what_stands_there(app, monkeypatch):
+    place = libraries.create("Anna")
+    places.use(place)
+    opened = []
+    monkeypatch.setattr(gui_library, "inspect_dialog", lambda a, hit: opened.append(hit))
+    g = SimpleNamespace(label="word", a=np.ones((128, 384), np.float32), ox=0, oy=118, text="так", origin="W3/L2/1",
+                        source="template", meta={})
+    ink = SimpleNamespace(g=g, x=0.0, y=0.0, sx=1.0, sy=1.0, fixed=False)
+    layout = SimpleNamespace(lines=[SimpleNamespace(u=2.0, v=5.0, slope=0.0, src_line=3, box=SimpleNamespace(inks=[ink]))])
+    app.rendered = SimpleNamespace(pages=[layout])
+    app.rendered_on = ["page.jpg"]
+    app.shown = 0
+    from PIL import Image
+
+    from handwriter import pipeline
+    app.result.img = Image.new("RGB", (1000, 1400), "white")
+    app.result.scale, app.result.ox, app.result.oy = 1.0, 0.0, 0.0
+    grid = SimpleNamespace(to_page=lambda x, y: (x / 100.0, y / 100.0))  # 100 px per cell
+    monkeypatch.setattr(pipeline, "page_geometry", lambda p, ph=None: SimpleNamespace(grid=grid))
+    click = SimpleNamespace(x=300, y=470)  # u = 3.0, v = 4.7: inside the word
+    app._down = (300, 470)
+    app._inspect(click)
+    assert opened == []  # Inspect is not ticked: a click is a click
+    app.inspect.set(True)
+    app._inspect(click)
+    assert len(opened) == 1 and opened[0].glyph is g and opened[0].src_line == 3
+    app._down = (100, 470)  # the mouse moved: the page was dragged, nothing was asked
+    app._inspect(click)
+    app._down = (900, 900)
+    app._inspect(SimpleNamespace(x=900, y=900))  # nothing written there
+    assert len(opened) == 1 and "nothing is written" in app.status.cget("text")
+
+
+def test_the_rows_tab_picks_what_has_no_ink_lets_go_and_cuts(app):
+    """What the user could not do on 2026-12-03: give ink to a symbol that has none (it has no
+    place in the picture to click), let go of what is picked, divide one piece of ink in two."""
+    import time
+    place = libraries.create("Anna")
+    inkpage.make(place)
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(2)
+    win.top.update()
+    tab = win.rows_tab
+    tab.only.set(False)
+    tab.go_to("W2", 1)
+    win.top.update()
+    pic = tab.picture
+    assert tab.line == 1 and [e.what for e in pic.entries] == list("АБВГҐД")
+    # every symbol of the row stands in the strip of names, the two without ink on red
+    assert tab.names.get("1.0", "end").split() == list("АБВГҐД")
+    assert tab.names.tag_cget("e2", "background") == "#ffd0d0" == tab.names.tag_cget("e4", "background")
+    assert tab.names.tag_cget("e1", "background") == ""
+
+    def click(spot, ctrl=False):
+        x, y = inkpage.SPOTS[spot]
+        px, py = (x - tab.picture.box[0]) * tab.picture.view, (y - tab.picture.box[1]) * tab.picture.view
+        ex, ey = (px - tab.view.ox) * tab.view.scale, (py - tab.view.oy) * tab.view.scale
+        tab._pressed(SimpleNamespace(x=ex, y=ey))
+        tab._released(SimpleNamespace(x=ex, y=ey, state=0x0004 if ctrl else 0))
+    click("А")
+    assert tab.picked == 0 and "Correcting" in tab.picked_label.cget("text")
+    click("paper")  # a click on white paper lets go
+    assert tab.picked is None and tab.names.tag_cget("e0", "background") == ""
+    # the «Ґ» has no ink: picked by its name, then given the piece of the «Д» with Ctrl+click, and back
+    tab.pick(4)
+    assert tab.picked == 4 and "no ink yet" in tab.picked_label.cget("text")
+    assert tab.names.tag_cget("e4", "background") == "black"
+    d = inkpage.piece_at(place, "W2", "Д")
+    click("Д", ctrl=True)
+    assert [e.ids for e in fixing.entries(place, "W2", 1)][4:] == [[d], []] and 1 in making.kept_rows(place, "W2")
+    click("Д", ctrl=True)
+    tab.pick(5)
+    click("Д", ctrl=True)
+    assert [e.ids for e in fixing.entries(place, "W2", 1)][4:] == [[], [d]]
+    tab._escape()
+    assert tab.picked is None
+    # Cut ink: the mouse draws a line through the bridge between «Б» and the letter that ran into it
+    assert tab.undo_button.instate(["disabled"])
+    tab.view.fit, tab.view.scale, tab.view.ox, tab.view.oy = False, 1.0, 0.0, 0.0  # (the window is not on the screen)
+    tab.cut_mode(True)
+    assert tab.cutting and tab.view.locked and "Cutting" in tab.picked_label.cget("text")
+    x, y = inkpage.SPOTS["bridge"]
+    px, py = (x - pic.box[0]) * pic.view, (y - pic.box[1]) * pic.view
+    ex, ey = (px - tab.view.ox) * tab.view.scale, (py - tab.view.oy) * tab.view.scale
+    reach = 22 * tab.view.scale
+    tab._pressed(SimpleNamespace(x=ex, y=ey - reach))
+    for k in range(1, 9):
+        tab._dragged(SimpleNamespace(x=ex, y=ey - reach + 2 * reach * k / 8))
+    tab._released(SimpleNamespace(x=ex, y=ey + reach, state=0))
+    assert win.busy and tab.dividing
+    end = time.time() + 60
+    while win.busy and time.time() < end:
+        win.top.update()
+        time.sleep(0.02)
+    win.top.update()
+    assert not win.busy and not tab.dividing and not tab.cutting and not tab.view.locked
+    b, v = inkpage.piece_at(place, "W2", "Б"), inkpage.piece_at(place, "W2", "В")
+    assert b != v and tab.fresh == {v} and "Cut" in win.status.cget("text")
+    assert tab.picture.blob_at(*[(c - o) * tab.picture.view for c, o in zip(inkpage.SPOTS["В"], tab.picture.box[:2])]) == v
+    assert tab.undo_button.instate(["!disabled"]) and len(fixing.ink_cuts(place, "W2")) == 1
+    # the part cut off is given to the «В», which had no ink
+    tab.pick(2)
+    click("В", ctrl=True)
+    assert [e.ids for e in fixing.entries(place, "W2", 1)][1:3] == [[b], [v]]
+    # a line that divides nothing is said in the status line, and nothing changes
+    tab.cut_mode(True)
+    x, y = inkpage.SPOTS["paper"]
+    px, py = (x - pic.box[0]) * pic.view, (y - pic.box[1]) * pic.view
+    ex, ey = (px - tab.view.ox) * tab.view.scale, (py - tab.view.oy) * tab.view.scale
+    tab._pressed(SimpleNamespace(x=ex, y=ey))
+    tab._dragged(SimpleNamespace(x=ex + 20, y=ey))
+    tab._released(SimpleNamespace(x=ex + 20, y=ey, state=0))
+    end = time.time() + 60
+    while win.busy and time.time() < end:
+        win.top.update()
+        time.sleep(0.02)
+    win.top.update()
+    assert "touches no ink" in win.status.cget("text") and len(fixing.ink_cuts(place, "W2")) == 1 and not tab.dividing

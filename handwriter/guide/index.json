@@ -1,0 +1,1243 @@
+{
+ "generated_by": "tools/guide_pages.py",
+ "manifest": "template/manifest.txt",
+ "pages": [
+  {
+   "id": "W1",
+   "title": "Running text",
+   "part": "words",
+   "file": "W1.png",
+   "width": 1500,
+   "height": 694,
+   "n_rows": 2,
+   "rows": [
+    {
+     "row": 0,
+     "top": 194,
+     "bottom": 271
+    },
+    {
+     "row": 1,
+     "top": 271,
+     "bottom": 404
+    },
+    {
+     "row": 2,
+     "top": 404,
+     "bottom": 653
+    }
+   ]
+  },
+  {
+   "id": "W2",
+   "title": "Letters, punctuation, first words",
+   "part": "words",
+   "file": "W2.png",
+   "width": 1500,
+   "height": 1781,
+   "n_rows": 18,
+   "rows": [
+    {
+     "row": 0,
+     "top": 166,
+     "bottom": 242
+    },
+    {
+     "row": 1,
+     "top": 283,
+     "bottom": 359
+    },
+    {
+     "row": 2,
+     "top": 359,
+     "bottom": 436
+    },
+    {
+     "row": 3,
+     "top": 436,
+     "bottom": 513
+    },
+    {
+     "row": 4,
+     "top": 513,
+     "bottom": 589
+    },
+    {
+     "row": 5,
+     "top": 589,
+     "bottom": 665
+    },
+    {
+     "row": 6,
+     "top": 665,
+     "bottom": 742
+    },
+    {
+     "row": 7,
+     "top": 742,
+     "bottom": 818
+    },
+    {
+     "row": 8,
+     "top": 859,
+     "bottom": 935
+    },
+    {
+     "row": 9,
+     "top": 935,
+     "bottom": 1011
+    },
+    {
+     "row": 10,
+     "top": 1011,
+     "bottom": 1088
+    },
+    {
+     "row": 11,
+     "top": 1088,
+     "bottom": 1164
+    },
+    {
+     "row": 12,
+     "top": 1164,
+     "bottom": 1241
+    },
+    {
+     "row": 13,
+     "top": 1241,
+     "bottom": 1317
+    },
+    {
+     "row": 14,
+     "top": 1317,
+     "bottom": 1393
+    },
+    {
+     "row": 15,
+     "top": 1393,
+     "bottom": 1470
+    },
+    {
+     "row": 16,
+     "top": 1510,
+     "bottom": 1587
+    },
+    {
+     "row": 17,
+     "top": 1587,
+     "bottom": 1663
+    },
+    {
+     "row": 18,
+     "top": 1663,
+     "bottom": 1740
+    }
+   ]
+  },
+  {
+   "id": "W3",
+   "title": "Words 1",
+   "part": "words",
+   "file": "W3.png",
+   "width": 1500,
+   "height": 1659,
+   "n_rows": 18,
+   "rows": [
+    {
+     "row": 0,
+     "top": 166,
+     "bottom": 242
+    },
+    {
+     "row": 1,
+     "top": 242,
+     "bottom": 318
+    },
+    {
+     "row": 2,
+     "top": 318,
+     "bottom": 395
+    },
+    {
+     "row": 3,
+     "top": 395,
+     "bottom": 471
+    },
+    {
+     "row": 4,
+     "top": 471,
+     "bottom": 548
+    },
+    {
+     "row": 5,
+     "top": 548,
+     "bottom": 624
+    },
+    {
+     "row": 6,
+     "top": 624,
+     "bottom": 700
+    },
+    {
+     "row": 7,
+     "top": 700,
+     "bottom": 777
+    },
+    {
+     "row": 8,
+     "top": 777,
+     "bottom": 853
+    },
+    {
+     "row": 9,
+     "top": 853,
+     "bottom": 930
+    },
+    {
+     "row": 10,
+     "top": 930,
+     "bottom": 1007
+    },
+    {
+     "row": 11,
+     "top": 1007,
+     "bottom": 1083
+    },
+    {
+     "row": 12,
+     "top": 1083,
+     "bottom": 1160
+    },
+    {
+     "row": 13,
+     "top": 1160,
+     "bottom": 1236
+    },
+    {
+     "row": 14,
+     "top": 1236,
+     "bottom": 1312
+    },
+    {
+     "row": 15,
+     "top": 1312,
+     "bottom": 1389
+    },
+    {
+     "row": 16,
+     "top": 1389,
+     "bottom": 1465
+    },
+    {
+     "row": 17,
+     "top": 1465,
+     "bottom": 1542
+    },
+    {
+     "row": 18,
+     "top": 1542,
+     "bottom": 1618
+    }
+   ]
+  },
+  {
+   "id": "W4",
+   "title": "Words 2",
+   "part": "words",
+   "file": "W4.png",
+   "width": 1500,
+   "height": 1658,
+   "n_rows": 18,
+   "rows": [
+    {
+     "row": 0,
+     "top": 166,
+     "bottom": 242
+    },
+    {
+     "row": 1,
+     "top": 242,
+     "bottom": 318
+    },
+    {
+     "row": 2,
+     "top": 318,
+     "bottom": 395
+    },
+    {
+     "row": 3,
+     "top": 395,
+     "bottom": 471
+    },
+    {
+     "row": 4,
+     "top": 471,
+     "bottom": 548
+    },
+    {
+     "row": 5,
+     "top": 548,
+     "bottom": 624
+    },
+    {
+     "row": 6,
+     "top": 624,
+     "bottom": 700
+    },
+    {
+     "row": 7,
+     "top": 700,
+     "bottom": 777
+    },
+    {
+     "row": 8,
+     "top": 777,
+     "bottom": 853
+    },
+    {
+     "row": 9,
+     "top": 853,
+     "bottom": 930
+    },
+    {
+     "row": 10,
+     "top": 930,
+     "bottom": 1006
+    },
+    {
+     "row": 11,
+     "top": 1006,
+     "bottom": 1082
+    },
+    {
+     "row": 12,
+     "top": 1082,
+     "bottom": 1159
+    },
+    {
+     "row": 13,
+     "top": 1159,
+     "bottom": 1235
+    },
+    {
+     "row": 14,
+     "top": 1235,
+     "bottom": 1312
+    },
+    {
+     "row": 15,
+     "top": 1312,
+     "bottom": 1388
+    },
+    {
+     "row": 16,
+     "top": 1388,
+     "bottom": 1464
+    },
+    {
+     "row": 17,
+     "top": 1464,
+     "bottom": 1541
+    },
+    {
+     "row": 18,
+     "top": 1541,
+     "bottom": 1617
+    }
+   ]
+  },
+  {
+   "id": "W5",
+   "title": "Words 3",
+   "part": "words",
+   "file": "W5.png",
+   "width": 1500,
+   "height": 1659,
+   "n_rows": 18,
+   "rows": [
+    {
+     "row": 0,
+     "top": 166,
+     "bottom": 242
+    },
+    {
+     "row": 1,
+     "top": 242,
+     "bottom": 318
+    },
+    {
+     "row": 2,
+     "top": 318,
+     "bottom": 395
+    },
+    {
+     "row": 3,
+     "top": 395,
+     "bottom": 471
+    },
+    {
+     "row": 4,
+     "top": 471,
+     "bottom": 548
+    },
+    {
+     "row": 5,
+     "top": 548,
+     "bottom": 624
+    },
+    {
+     "row": 6,
+     "top": 624,
+     "bottom": 700
+    },
+    {
+     "row": 7,
+     "top": 700,
+     "bottom": 777
+    },
+    {
+     "row": 8,
+     "top": 777,
+     "bottom": 853
+    },
+    {
+     "row": 9,
+     "top": 853,
+     "bottom": 930
+    },
+    {
+     "row": 10,
+     "top": 930,
+     "bottom": 1006
+    },
+    {
+     "row": 11,
+     "top": 1006,
+     "bottom": 1082
+    },
+    {
+     "row": 12,
+     "top": 1082,
+     "bottom": 1159
+    },
+    {
+     "row": 13,
+     "top": 1159,
+     "bottom": 1235
+    },
+    {
+     "row": 14,
+     "top": 1235,
+     "bottom": 1312
+    },
+    {
+     "row": 15,
+     "top": 1312,
+     "bottom": 1388
+    },
+    {
+     "row": 16,
+     "top": 1388,
+     "bottom": 1464
+    },
+    {
+     "row": 17,
+     "top": 1464,
+     "bottom": 1542
+    },
+    {
+     "row": 18,
+     "top": 1542,
+     "bottom": 1618
+    }
+   ]
+  },
+  {
+   "id": "A1",
+   "title": "Digits",
+   "part": "core",
+   "file": "A1.png",
+   "width": 1500,
+   "height": 1138,
+   "n_rows": 11,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 706
+    },
+    {
+     "row": 7,
+     "top": 706,
+     "bottom": 786
+    },
+    {
+     "row": 8,
+     "top": 786,
+     "bottom": 863
+    },
+    {
+     "row": 9,
+     "top": 863,
+     "bottom": 942
+    },
+    {
+     "row": 10,
+     "top": 942,
+     "bottom": 1021
+    },
+    {
+     "row": 11,
+     "top": 1021,
+     "bottom": 1097
+    }
+   ]
+  },
+  {
+   "id": "A2",
+   "title": "Latin lowercase",
+   "part": "core",
+   "file": "A2.png",
+   "width": 1500,
+   "height": 1137,
+   "n_rows": 11,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 706
+    },
+    {
+     "row": 7,
+     "top": 706,
+     "bottom": 783
+    },
+    {
+     "row": 8,
+     "top": 783,
+     "bottom": 859
+    },
+    {
+     "row": 9,
+     "top": 859,
+     "bottom": 936
+    },
+    {
+     "row": 10,
+     "top": 936,
+     "bottom": 1016
+    },
+    {
+     "row": 11,
+     "top": 1016,
+     "bottom": 1096
+    }
+   ]
+  },
+  {
+   "id": "A3",
+   "title": "Latin capitals, function names",
+   "part": "core",
+   "file": "A3.png",
+   "width": 1500,
+   "height": 1130,
+   "n_rows": 11,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 706
+    },
+    {
+     "row": 7,
+     "top": 706,
+     "bottom": 783
+    },
+    {
+     "row": 8,
+     "top": 783,
+     "bottom": 859
+    },
+    {
+     "row": 9,
+     "top": 859,
+     "bottom": 936
+    },
+    {
+     "row": 10,
+     "top": 936,
+     "bottom": 1012
+    },
+    {
+     "row": 11,
+     "top": 1012,
+     "bottom": 1089
+    }
+   ]
+  },
+  {
+   "id": "A4",
+   "title": "Greek",
+   "part": "core",
+   "file": "A4.png",
+   "width": 1500,
+   "height": 1210,
+   "n_rows": 12,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 706
+    },
+    {
+     "row": 7,
+     "top": 706,
+     "bottom": 783
+    },
+    {
+     "row": 8,
+     "top": 783,
+     "bottom": 859
+    },
+    {
+     "row": 9,
+     "top": 859,
+     "bottom": 939
+    },
+    {
+     "row": 10,
+     "top": 939,
+     "bottom": 1016
+    },
+    {
+     "row": 11,
+     "top": 1016,
+     "bottom": 1093
+    },
+    {
+     "row": 12,
+     "top": 1093,
+     "bottom": 1169
+    }
+   ]
+  },
+  {
+   "id": "A5",
+   "title": "Operators and relations",
+   "part": "core",
+   "file": "A5.png",
+   "width": 1500,
+   "height": 1129,
+   "n_rows": 11,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 706
+    },
+    {
+     "row": 7,
+     "top": 706,
+     "bottom": 783
+    },
+    {
+     "row": 8,
+     "top": 783,
+     "bottom": 859
+    },
+    {
+     "row": 9,
+     "top": 859,
+     "bottom": 936
+    },
+    {
+     "row": 10,
+     "top": 936,
+     "bottom": 1012
+    },
+    {
+     "row": 11,
+     "top": 1012,
+     "bottom": 1088
+    }
+   ]
+  },
+  {
+   "id": "A6",
+   "title": "Brackets, punctuation, marks over letters",
+   "part": "core",
+   "file": "A6.png",
+   "width": 1500,
+   "height": 1070,
+   "n_rows": 10,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 477
+    },
+    {
+     "row": 4,
+     "top": 477,
+     "bottom": 554
+    },
+    {
+     "row": 5,
+     "top": 554,
+     "bottom": 630
+    },
+    {
+     "row": 6,
+     "top": 630,
+     "bottom": 707
+    },
+    {
+     "row": 7,
+     "top": 707,
+     "bottom": 790
+    },
+    {
+     "row": 8,
+     "top": 790,
+     "bottom": 871
+    },
+    {
+     "row": 9,
+     "top": 871,
+     "bottom": 949
+    },
+    {
+     "row": 10,
+     "top": 949,
+     "bottom": 1029
+    }
+   ]
+  },
+  {
+   "id": "A7",
+   "title": "Fractions, roots, integrals, sums",
+   "part": "core",
+   "file": "A7.png",
+   "width": 1500,
+   "height": 1350,
+   "n_rows": 9,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 359
+    },
+    {
+     "row": 2,
+     "top": 359,
+     "bottom": 483
+    },
+    {
+     "row": 3,
+     "top": 483,
+     "bottom": 602
+    },
+    {
+     "row": 4,
+     "top": 602,
+     "bottom": 737
+    },
+    {
+     "row": 5,
+     "top": 737,
+     "bottom": 820
+    },
+    {
+     "row": 6,
+     "top": 820,
+     "bottom": 944
+    },
+    {
+     "row": 7,
+     "top": 944,
+     "bottom": 1068
+    },
+    {
+     "row": 8,
+     "top": 1068,
+     "bottom": 1194
+    },
+    {
+     "row": 9,
+     "top": 1194,
+     "bottom": 1309
+    }
+   ]
+  },
+  {
+   "id": "A8",
+   "title": "Limits, tall brackets, systems, underlining",
+   "part": "core",
+   "file": "A8.png",
+   "width": 1500,
+   "height": 1322,
+   "n_rows": 9,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 336
+    },
+    {
+     "row": 2,
+     "top": 336,
+     "bottom": 462
+    },
+    {
+     "row": 3,
+     "top": 462,
+     "bottom": 601
+    },
+    {
+     "row": 4,
+     "top": 601,
+     "bottom": 730
+    },
+    {
+     "row": 5,
+     "top": 730,
+     "bottom": 855
+    },
+    {
+     "row": 6,
+     "top": 855,
+     "bottom": 931
+    },
+    {
+     "row": 7,
+     "top": 931,
+     "bottom": 1056
+    },
+    {
+     "row": 8,
+     "top": 1056,
+     "bottom": 1167
+    },
+    {
+     "row": 9,
+     "top": 1167,
+     "bottom": 1281
+    }
+   ]
+  },
+  {
+   "id": "F1",
+   "title": "Formulas 1",
+   "part": "core",
+   "file": "F1.png",
+   "width": 1500,
+   "height": 1231,
+   "n_rows": 9,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 358
+    },
+    {
+     "row": 2,
+     "top": 358,
+     "bottom": 434
+    },
+    {
+     "row": 3,
+     "top": 434,
+     "bottom": 554
+    },
+    {
+     "row": 4,
+     "top": 554,
+     "bottom": 681
+    },
+    {
+     "row": 5,
+     "top": 681,
+     "bottom": 761
+    },
+    {
+     "row": 6,
+     "top": 761,
+     "bottom": 878
+    },
+    {
+     "row": 7,
+     "top": 878,
+     "bottom": 989
+    },
+    {
+     "row": 8,
+     "top": 989,
+     "bottom": 1111
+    },
+    {
+     "row": 9,
+     "top": 1111,
+     "bottom": 1190
+    }
+   ]
+  },
+  {
+   "id": "F2",
+   "title": "Formulas 2",
+   "part": "core",
+   "file": "F2.png",
+   "width": 1500,
+   "height": 1288,
+   "n_rows": 7,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 332
+    },
+    {
+     "row": 2,
+     "top": 332,
+     "bottom": 462
+    },
+    {
+     "row": 3,
+     "top": 462,
+     "bottom": 638
+    },
+    {
+     "row": 4,
+     "top": 638,
+     "bottom": 759
+    },
+    {
+     "row": 5,
+     "top": 759,
+     "bottom": 898
+    },
+    {
+     "row": 6,
+     "top": 898,
+     "bottom": 1070
+    },
+    {
+     "row": 7,
+     "top": 1070,
+     "bottom": 1247
+    }
+   ]
+  },
+  {
+   "id": "F3",
+   "title": "Formulas 3",
+   "part": "ext",
+   "file": "F3.png",
+   "width": 1500,
+   "height": 1207,
+   "n_rows": 8,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 377
+    },
+    {
+     "row": 2,
+     "top": 377,
+     "bottom": 456
+    },
+    {
+     "row": 3,
+     "top": 456,
+     "bottom": 534
+    },
+    {
+     "row": 4,
+     "top": 534,
+     "bottom": 663
+    },
+    {
+     "row": 5,
+     "top": 663,
+     "bottom": 786
+    },
+    {
+     "row": 6,
+     "top": 786,
+     "bottom": 898
+    },
+    {
+     "row": 7,
+     "top": 898,
+     "bottom": 1022
+    },
+    {
+     "row": 8,
+     "top": 1022,
+     "bottom": 1166
+    }
+   ]
+  },
+  {
+   "id": "A9",
+   "title": "Rare symbols",
+   "part": "ext",
+   "file": "A9.png",
+   "width": 1500,
+   "height": 1177,
+   "n_rows": 11,
+   "rows": [
+    {
+     "row": 0,
+     "top": 172,
+     "bottom": 248
+    },
+    {
+     "row": 1,
+     "top": 248,
+     "bottom": 324
+    },
+    {
+     "row": 2,
+     "top": 324,
+     "bottom": 401
+    },
+    {
+     "row": 3,
+     "top": 401,
+     "bottom": 483
+    },
+    {
+     "row": 4,
+     "top": 483,
+     "bottom": 601
+    },
+    {
+     "row": 5,
+     "top": 601,
+     "bottom": 677
+    },
+    {
+     "row": 6,
+     "top": 677,
+     "bottom": 754
+    },
+    {
+     "row": 7,
+     "top": 754,
+     "bottom": 830
+    },
+    {
+     "row": 8,
+     "top": 830,
+     "bottom": 906
+    },
+    {
+     "row": 9,
+     "top": 906,
+     "bottom": 983
+    },
+    {
+     "row": 10,
+     "top": 983,
+     "bottom": 1059
+    },
+    {
+     "row": 11,
+     "top": 1059,
+     "bottom": 1136
+    }
+   ]
+  }
+ ]
+}

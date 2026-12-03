@@ -1,0 +1,258 @@
+# Glyph template manifest — the single source of truth for what is written where.
+# TEMPLATE.md is generated from this file (python -m tools.build_template); do not edit
+# TEMPLATE.md by hand.  Syntax: see handwriter/template.py.
+#
+# Pages already written and photographed must never be changed: the photos are labelled
+# by position.  To collect more symbols or words, append a new page at the end.
+
+# =========================================================================================
+#  W — step 1: Ukrainian letters, words and punctuation (joined handwriting)
+#  W1 is running text; the rows of W2-W5 are written on every second grid line.
+#  The words from row 16 of W2 to the end of W5 were chosen by tools/design_words.py and
+#  then adjusted by hand.
+# =========================================================================================
+
+== W1 | Running text | words
+P: Задача № 7. В урні лежать десять куль: три білі й сім чорних. Навмання виймають дві кулі. Яка ймовірність того, що обидві виявляться білими?
+P: Учора ввечері я довго думав над цією задачею (годину, не менше!). Спочатку помилився, бо забув про порядок; потім усе-таки знайшов правильну відповідь. «Не так уже й складно…» — сказав я собі та закрив зошит. Сьогодні розв'яжу ще п'ять таких.
+
+== W2 | Letters, punctuation, first words | words
+T: А ;; Б ;; В ;; Г ;; Ґ ;; Д ;; Е ;; Є ;; Ж ;; З ;; И
+> rows 1-7: single letters, each on its own, about one empty cell apart
+T: І ;; Ї ;; Й ;; К ;; Л ;; М ;; Н ;; О ;; П ;; Р ;; С
+T: Т ;; У ;; Ф ;; Х ;; Ц ;; Ч ;; Ш ;; Щ ;; Ь ;; Ю ;; Я
+T: а ;; б ;; в ;; г ;; ґ ;; д ;; е ;; є ;; ж ;; з ;; и ;; і
+T: ї ;; й ;; к ;; л ;; м ;; н ;; о ;; п ;; р ;; с ;; т ;; у
+T: ф ;; х ;; ц ;; ч ;; ш ;; щ ;; ь ;; ю ;; я
+T: і ;; в ;; у ;; з ;; а ;; й ;; я ;; є ;; о ;; ж ;; б
+T: Що це? Хто там? Чому ні?
+> rows 8-15: short phrases with all their punctuation; quotation marks and the dash the way you write them by hand
+T: Так! Добре! Ура, вийшло!
+T: по-перше, по-друге, будь-який
+T: м'яч, об'єм, ім'я, пам'ять
+T: «Так», — сказав він.
+T: «Ні», — сказала вона.
+T: Відповідь: так; ні; завжди.
+T: (так чи ні); № 3, № 12…
+T: Тоді тоді Маємо: маємо був
+> from row 16 on: words, with your normal gap between them
+T: Тому можна тобто Дано: які
+T: Оскільки Звідси: Підставимо
+
+== W3 | Words 1 | words
+T: Позначимо Перевірка: Таким
+T: Доведення. чином Розглянемо
+T: Очевидно, вони була були все
+T: буде вже всі дуже де тут
+T: один після цього Юрій Юлія
+T: Євген Їжак Житомир Едуард
+T: Елемент Шевченко Харків на
+T: Ґанок ґудзик аґрус дзиґа ти
+T: Ймовірність Жодна Єдиний
+T: функція формули фігури лише
+T: щільність Щільність площа
+T: текст факти наша людям до
+T: працює твій щойно землі що
+T: книзі чути група джерело не
+T: пункт здається більше ключ
+T: зробимо множник вказує курс
+T: отже кількість дорівнює вас
+T: інтеграл розподілу дорівнює
+
+== W4 | Words 2 | words
+T: через ймовірностей за число
+T: Знайдемо Лапласа на хати
+T: рівняння події одиниці має
+T: випробувань їх умови із Це
+T: випадкової збіжності тому
+T: теоремою гральних величини
+T: Функція від Коли перший що
+T: Української нулю значення
+T: квадратичне збігається до
+T: Аж мішень ряд його Монету
+T: частинами Він успіхів Ці її
+T: описує Сталу як Якщо або
+T: функцію Голова знаходимо за
+T: Що для Але Ми Із Отже, на
+T: розподілу таблиці Їх Коші
+T: Лапласа дорівнює сприятливих
+T: точку Без корені та шести
+T: ймовірності додатний Ряд не
+
+== W5 | Words 3 | words
+T: Границя Аналогічно дійсні
+T: Інтегруємо знайдемо два Чи
+T: Кожен було серед Шукана Бо
+T: незалежними треба життя За
+T: числа всіх сумі стандартною
+T: другий нуля добутку двох до
+T: інтервал полягає наслідків
+T: параметр застосовуємо одного
+T: поверхні систему світ під
+T: проміжку Функція неперервної
+T: очікування ряду них умови
+T: багато вигляд час події щоб
+T: рівняння можливих формулою
+T: іншої точці коли бути разу
+T: нову тому також якщо але
+T: отримаємо Обчислимо Знайти:
+T: всьому Його без змінної при
+T: функції Похідна ймовірність
+
+# =========================================================================================
+#  A — symbols
+# =========================================================================================
+
+== A1 | Digits | core
+M: 0 ;; 1 ;; 2 ;; 3 ;; 4 ;; 5 ;; 6 ;; 7 ;; 8 ;; 9 ;; 0 ;; 1
+M: 2 ;; 3 ;; 4 ;; 5 ;; 6 ;; 7 ;; 8 ;; 9 ;; 9 ;; 8 ;; 7 ;; 6
+M: 5 ;; 4 ;; 3 ;; 2 ;; 1 ;; 0 ;; 1 ;; 3 ;; 5 ;; 7 ;; 9 ;; 2
+M: 4 ;; 6 ;; 8 ;; 0 ;; 7 ;; 2 ;; 9 ;; 4 ;; 1 ;; 6 ;; 3 ;; 8
+M: 10 ;; 25 ;; 36 ;; 47 ;; 58 ;; 69 ;; 100 ;; 2026
+M: 0{,}5 ;; 0{,}25 ;; 1{,}96 ;; 0{,}9973 ;; 12{,}5\% ;; 100\%
+M: x^2 ;; y^3 ;; a^4 ;; b^5 ;; n^0 ;; k^1 ;; m^6 ;; p^7 ;; t^8 ;; z^9
+M: x_1 ;; x_2 ;; a_0 ;; b_3 ;; p_4 ;; k_5 ;; n_6 ;; H_0 ;; H_1 ;; c_7
+M: x_0 ;; y_1 ;; t_8 ;; z_9 ;; e^2 ;; 2^3 ;; 10^6 ;; x_3 ;; q^4 ;; u_5
+M: 3^2 ;; 5^7 ;; 2^8 ;; 4^9 ;; x_6 ;; y_7 ;; C_5 ;; A_4 ;; S_9 ;; 10^{-3}
+T: № 7 ;; № 12 ;; 1) ;; 2) ;; а) ;; б)
+
+== A2 | Latin lowercase | core
+M: a ;; b ;; c ;; d ;; e ;; f ;; g ;; h ;; i ;; j ;; k ;; l
+M: m ;; n ;; o ;; p ;; q ;; r ;; s ;; t ;; u ;; v ;; w ;; x
+M: y ;; z ;; x ;; y ;; z ;; a ;; b ;; c ;; d ;; e ;; f ;; g
+M: h ;; i ;; j ;; k ;; l ;; m ;; n ;; o ;; p ;; q ;; r ;; s
+M: t ;; u ;; v ;; w ;; x ;; y ;; z ;; n ;; k ;; m ;; p ;; q
+M: a ;; b ;; c ;; d ;; e ;; f ;; g ;; h ;; i ;; j ;; k ;; l
+M: m ;; n ;; o ;; p ;; q ;; r ;; s ;; t ;; u ;; v ;; w ;; x
+M: dx ;; dy ;; dt ;; dz ;; dr ;; du ;; dv ;; d\varphi
+M: x_i ;; x_j ;; x_k ;; x_n ;; a_n ;; a_m ;; p_i ;; p_k ;; y_i ;; S_n
+M: x^n ;; a^k ;; p^k ;; q^n ;; e^x ;; e^t ;; 2^n ;; a^x ;; x^m ;; e^{-x}
+M: C_n^k ;; C_n^m ;; A_n^k ;; P_n ;; q^{n-k} ;; p^m ;; n_i ;; m_i ;; t_k ;; f_n
+
+== A3 | Latin capitals, function names | core
+M: A ;; B ;; C ;; D ;; E ;; F ;; G ;; H ;; I ;; J ;; K ;; L
+M: M ;; N ;; O ;; P ;; Q ;; R ;; S ;; T ;; U ;; V ;; W ;; X
+M: Y ;; Z ;; A ;; B ;; C ;; D ;; E ;; F ;; G ;; H ;; I ;; J
+M: K ;; L ;; M ;; N ;; O ;; P ;; Q ;; R ;; S ;; T ;; U ;; V
+M: W ;; X ;; Y ;; Z ;; A ;; B ;; C ;; D ;; E ;; F ;; H ;; M
+M: N ;; P ;; S ;; T ;; X ;; Y ;; A ;; B ;; C ;; H ;; M ;; D
+M: A ;; B ;; P ;; M ;; D ;; X ;; E ;; F ;; N ;; H ;; S ;; T
+M: H_1 ;; H_2 ;; H_i ;; A_1 ;; A_2 ;; B_k ;; X_i ;; Y_j ;; P_n ;; S_n
+M: M_1 ;; M_2 ;; M_0 ;; D_1 ;; F_x ;; F_y ;; x_j ;; a_j ;; p_j ;; z_0
+M: \sin ;; \cos ;; \tg ;; \ctg ;; \ln ;; \lg ;; \log ;; \lim
+M: \sin ;; \cos ;; \tg ;; \ctg ;; \ln ;; \lim ;; \max ;; \min
+
+== A4 | Greek | core
+M: \alpha ;; \beta ;; \gamma ;; \delta ;; \varepsilon ;; \zeta ;; \eta ;; \theta ;; \lambda ;; \mu ;; \nu ;; \xi
+M: \pi ;; \rho ;; \sigma ;; \tau ;; \varphi ;; \chi ;; \psi ;; \omega ;; \alpha ;; \beta ;; \gamma ;; \delta
+M: \varepsilon ;; \eta ;; \theta ;; \lambda ;; \mu ;; \nu ;; \xi ;; \pi ;; \rho ;; \sigma ;; \tau ;; \varphi
+M: \chi ;; \psi ;; \omega ;; \xi ;; \eta ;; \lambda ;; \sigma ;; \mu ;; \varphi ;; \pi ;; \rho ;; \alpha
+M: \xi ;; \eta ;; \lambda ;; \sigma ;; \varphi ;; \omega ;; \varepsilon ;; \delta ;; \beta ;; \theta ;; \tau ;; \chi
+M: \alpha ;; \xi ;; \eta ;; \lambda ;; \sigma ;; \mu ;; \varphi ;; \omega ;; \pi ;; \rho ;; \varepsilon ;; \gamma
+M: \Gamma ;; \Delta ;; \Theta ;; \Lambda ;; \Sigma ;; \Pi ;; \Phi ;; \Psi ;; \Omega ;; \Phi ;; \Omega ;; \Delta
+M: \Sigma ;; \Pi ;; \Phi ;; \Omega ;; \Delta ;; \Gamma ;; \Lambda ;; \Theta ;; \Psi ;; \Phi ;; \Omega ;; \zeta
+M: \sigma^2 ;; \sigma_x ;; \sigma_y ;; \lambda^k ;; e^{-\lambda} ;; \chi^2 ;; \mu_k ;; \nu_k ;; \alpha_i ;; x_\alpha
+M: \xi_1 ;; \xi_2 ;; \eta_1 ;; \xi_i ;; \omega_i ;; \varphi_0 ;; \theta_1 ;; \Phi_0 ;; t_\gamma ;; u_\alpha
+M: M\xi ;; D\xi ;; M\eta ;; D\eta ;; \rho_{xy} ;; r_{xy} ;; \Delta x ;; \Delta y
+M: \arcsin ;; \arccos ;; \arctg ;; \arcctg ;; \mathrm{const}
+
+== A5 | Operators and relations | core
+M: x ;; = ;; + ;; - ;; y ;; \cdot ;; \times ;; : ;; z ;; / ;; \pm ;; =
+M: a ;; < ;; > ;; \le ;; b ;; \ge ;; \ne ;; \approx ;; c ;; \sim ;; \equiv ;; <
+M: n ;; \to ;; \Rightarrow ;; \Leftrightarrow ;; k ;; \in ;; \notin ;; \subset ;; m ;; \subseteq ;; \cup ;; \cap
+M: A ;; \setminus ;; \varnothing ;; \infty ;; B ;; \partial ;; ! ;; \% ;; C ;; \forall ;; \exists ;; \ldots
+M: 1 ;; + ;; - ;; = ;; 2 ;; \cdot ;; \le ;; \ge ;; 3 ;; \approx ;; \ne ;; \sim
+M: p ;; \in ;; \cup ;; \cap ;; q ;; \subset ;; \varnothing ;; \setminus ;; r ;; \to ;; \Rightarrow ;; \infty
+M: x ;; > ;; < ;; = ;; y ;; + ;; - ;; \cdot ;; z ;; \pm ;; \times ;; /
+M: a ;; \approx ;; \sim ;; \ne ;; b ;; \le ;; \ge ;; \equiv ;; c ;; \to ;; \Leftrightarrow ;; \Rightarrow
+M: A ;; \in ;; \notin ;; \cup ;; B ;; \cap ;; \setminus ;; \subset ;; C ;; \varnothing ;; \infty ;; \partial
+M: n ;; \to ;; \infty ;; \in ;; k ;; \forall ;; \exists ;; \ldots ;; m ;; \partial ;; \sim ;; \ne
+M: X ;; \cup ;; \cap ;; \varnothing ;; Y ;; \Rightarrow ;; \approx ;; \cdot ;; Z ;; \infty ;; \in ;; \to
+
+== A6 | Brackets, punctuation, marks over letters | core
+M: (a) ;; (x) ;; (n) ;; (k) ;; [a] ;; [x] ;; |a| ;; |x|
+M: (x, y) ;; (a; b) ;; [a; b] ;; [0; 1] ;; \{1, 2, 3\}
+M: (-\infty; +\infty) ;; (0; +\infty) ;; [0; +\infty) ;; x \in [a; b]
+M: a, ;; b. ;; c; ;; d: ;; x, ;; y. ;; z; ;; n: ;; k! ;; n!
+M: ( ;; ) ;; [ ;; ] ;; \{ ;; \} ;; | ;; ( ;; ) ;; [ ;; ] ;; |
+M: f' ;; y' ;; y'' ;; u' ;; v' ;; F' ;; x' ;; z'_x ;; z'_y ;; f'(x)
+M: \bar{A} ;; \bar{B} ;; \bar{C} ;; \bar{x} ;; \bar{y} ;; \bar{X} ;; \hat{a} ;; \hat{p} ;; \hat{\theta} ;; \tilde{x} ;; \tilde{a} ;; \tilde{\sigma}
+M: \overline{A + B} ;; \overline{AB} ;; \overline{A \cup B} ;; \overline{A \cap B} ;; \bar{A} \cap \bar{B} ;; \overline{x^2}
+M: P(A) ;; P(A|B) ;; P(\bar{A}) ;; \Phi(x) ;; P\{X < x\}
+M: N(a; \sigma^2) ;; C_5^2 ;; A_{10}^3 ;; (n - k)! ;; 90^\circ
+
+== A7 | Fractions, roots, integrals, sums | core
+M: \frac{1}{2} ;; \frac{1}{3} ;; \frac{2}{3} ;; \frac{1}{4} ;; \frac{3}{4} ;; \frac{2}{5} ;; \frac{5}{6} ;; \frac{7}{8} ;; \frac{9}{10}
+M: \frac{m}{n} ;; \frac{k}{n} ;; \frac{a}{b} ;; \frac{x}{y} ;; \frac{1}{n} ;; \frac{1}{x} ;; \frac{n}{2} ;; \frac{x^2}{2} ;; \frac{dy}{dx}
+M: \frac{a+b}{2} ;; \frac{x-a}{\sigma} ;; \frac{(b-a)^2}{12} ;; \frac{1}{b-a} ;; \frac{\lambda^k}{k!} ;; \frac{\partial z}{\partial x}
+M: \frac{k-np}{\sqrt{npq}} ;; \frac{(x-a)^2}{2\sigma^2} ;; \frac{1}{\sigma\sqrt{2\pi}} ;; \frac{P(AB)}{P(B)} ;; \frac{n!}{k!(n-k)!}
+M: \sqrt{2} ;; \sqrt{3} ;; \sqrt{x} ;; \sqrt{2\pi} ;; \sqrt{npq} ;; \sqrt{D(X)} ;; \sqrt[3]{x} ;; \sqrt[n]{a}
+M: \sqrt{x^2+y^2} ;; \sqrt{1-x^2} ;; \sqrt{\frac{2}{3}} ;; \sqrt{\frac{a}{b}} ;; \sqrt{b^2-4ac}
+M: \int ;; \int ;; \int_a^b ;; \int_0^1 ;; \int_0^{+\infty} ;; \int_{-\infty}^{+\infty} ;; \int_{-\infty}^{x} ;; \int_1^2 ;; \iint_D
+M: \sum ;; \sum_{i=1}^{n} ;; \sum_{k=0}^{n} ;; \sum_{k=1}^{\infty} ;; \sum_{i} ;; \prod ;; \prod_{i=1}^{n} ;; \sum_{k=m}^{n}
+M: \int \frac{dx}{x} = \ln|x| + C
+
+== A8 | Limits, tall brackets, systems, underlining | core
+M: \lim_{n\to\infty} ;; \lim_{x\to 0} ;; \lim_{x\to a} ;; \lim_{\Delta x\to 0} ;; \lim_{x\to+\infty} ;; \max_{i} ;; \min_{x}
+M: \left(\frac{1}{2}\right) ;; \left(\frac{a}{b}\right)^n ;; \left(1+\frac{1}{n}\right)^n ;; \Phi\left(\frac{x-a}{\sigma}\right) ;; \left(\frac{2}{3}\right)^2
+M: \left[\frac{x^2}{2}\right]_0^1 ;; \left.\frac{x^3}{3}\right|_0^1 ;; \left.x^2\right|_a^b ;; \left|\frac{a}{b}\right| ;; \left[\frac{t^2}{2}\right]_a^b
+M: \binom{n}{k} ;; \binom{5}{2} ;; \frac{1}{1+\frac{1}{x}} ;; e^{-\frac{x^2}{2}} ;; 2^{\frac{1}{n}} ;; x^{\frac{1}{3}}
+M: \int_0^1 x\,dx ;; \int_a^b f(x)\,dx ;; \iint_D f(x, y)\,dx\,dy
+M: \arcsin ;; \arctg ;; \arcctg ;; \exp ;; \cov ;; \log
+M: \begin{cases} x \ge 0 \\ y \ge 0 \end{cases} ;; \begin{cases} x + y = 1 \\ x - y = 0 \end{cases}
+M: (x^n)' = n x^{n-1}, \quad (\ln x)' = \frac{1}{x}, \quad (e^x)' = e^x
+T: \underline{Відповідь:} ;; $\underline{x = 5}$ ;; $\underline{P(A) = 0{,}3}$
+> underline the way you mark a final answer; if you never underline, skip this row and tell me how you mark answers
+
+# =========================================================================================
+#  F — whole formulas, written the way you write them in a solution
+# =========================================================================================
+
+== F1 | Formulas 1 | core
+M: P(A) = \frac{m}{n} = \frac{3}{10} = 0{,}3
+M: P(A + B) = P(A) + P(B) - P(AB)
+M: P(A|B) = \frac{P(AB)}{P(B)}
+M: P(H_i|A) = \frac{P(H_i)P(A|H_i)}{\sum_{k=1}^{n} P(H_k)P(A|H_k)}
+M: P_n(k) = C_n^k p^k q^{n-k}
+M: P_n(k) \approx \frac{\lambda^k}{k!} e^{-\lambda}
+M: C_5^2 = \frac{5!}{2! \cdot 3!} = \frac{4 \cdot 5}{2} = 10
+M: M(X) = \int_{-\infty}^{+\infty} x f(x)\,dx
+M: D(X) = M(X^2) - (M(X))^2
+
+== F2 | Formulas 2 | core
+M: \sigma(X) = \sqrt{D(X)} = \sqrt{2{,}25} = 1{,}5
+M: f(x) = \frac{1}{\sigma\sqrt{2\pi}} e^{-\frac{(x-a)^2}{2\sigma^2}}
+M: P(k_1 \le k \le k_2) \approx \Phi\left(\frac{k_2-np}{\sqrt{npq}}\right) - \Phi\left(\frac{k_1-np}{\sqrt{npq}}\right)
+> too long for one line: break it where you would normally break a long formula
+M: \lim_{n\to\infty}\left(1+\frac{1}{n}\right)^n = e
+M: \int_0^1 x^2\,dx = \left.\frac{x^3}{3}\right|_0^1 = \frac{1}{3}
+M: F(x) = \begin{cases} 0, & x \le 0 \\ x^2, & 0 < x \le 1 \\ 1, & x > 1 \end{cases}
+TABLE: x_i & 1 & 2 & 3 & 4 & 5 \\ p_i & 0{,}1 & 0{,}2 & 0{,}4 & 0{,}2 & 0{,}1
+> draw the table the way you usually do (ruler or freehand)
+
+== F3 | Formulas 3 | ext
+M: \sum_{i=1}^{5} p_i = 1, \quad M(X) = \sum_{i=1}^{5} x_i p_i = 3
+M: \xi \sim N(a; \sigma^2), \quad P(|\xi - a| < 3\sigma) \approx 0{,}9973
+M: \bar{A} \cup B, \quad A \cap \bar{B}, \quad \Omega \setminus A, \quad A \subset B, \quad \omega \in \Omega
+M: f(x) = \begin{cases} \lambda e^{-\lambda x}, & x \ge 0 \\ 0, & x < 0 \end{cases}
+M: r_{xy} = \frac{\cov(X, Y)}{\sigma_x \sigma_y}
+M: y' = \frac{dy}{dx}, \quad \frac{\partial z}{\partial x} = 2x + y
+M: \sum_{n=1}^{\infty} \frac{1}{n^2}, \quad \lim_{x \to 0} \frac{\sin x}{x} = 1
+TABLE: X & 0 & 1 & 2 \\ P & q^2 & 2pq & p^2
+
+# =========================================================================================
+#  More second-batch pages
+# =========================================================================================
+
+== A9 | Rare symbols | ext
+M: \kappa ;; \kappa ;; \mp ;; \mp ;; \div ;; \div ;; \ll ;; \ll ;; \gg ;; \gg ;; \propto ;; \propto
+M: \perp ;; \perp ;; \parallel ;; \parallel ;; \supset ;; \supset ;; \nabla ;; \nabla ;; \angle ;; \angle ;; \cdots ;; \cdots
+M: \nearrow ;; \searrow ;; \nearrow ;; \searrow ;; \|x\| ;; \vec{a} ;; \vec{b} ;; \vec{n}
+M: \iiint ;; \oint ;; \bigcup_{i=1}^{n} ;; \bigcap_{i=1}^{n} ;; \bigcup ;; \bigcap ;; \iiint_V ;; \oint_L
+M: \sh ;; \ch ;; \th ;; \cth ;; \sup ;; \inf
+M: \sgn ;; \grad ;; \rot ;; \tan ;; \cot ;; \arctan
+T: «так» ;; «ні» ;; чому? ;; так!
+T: А—Б ;; що-небудь ;; будь-який
+T: Ґрунт ;; ґанок ;; Європа ;; Жодна
+T: Ще ;; Юрій ;; Хай ;; Єдиний ;; Усі
+T: Елементарні ;; Яка ;; Цей ;; Чому

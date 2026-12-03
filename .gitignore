@@ -1,0 +1,33 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+out/
+library/
+# photos are the user's originals and are large; they stay out of the repository
+input/**/*.jpg
+input/**/*.jpeg
+input/**/*.png
+input/**/*.heic
+# word-form counts derived from an external corpus (see tools/design_words.py); rebuilt with `design_words stats`
+template/design/uk_stats.json
+
+# libraries are personal: every library (photos, alignment, corrections, built glyphs) lives in libraries/<name>/
+libraries/
+backup/
+
+# the author's working notes and brief: kept on his disk, not part of the program
+/PROGRESS.md
+/DECISIONS.md
+/CLAUDE.md
+/SPEC.md
+.claude/
+
+# the author's own course work (problem sets, their solutions, transcriptions of his sample pages):
+# kept on his disk, not part of the program
+input/problems/
+input/solutions/problems-*.txt
+input/solutions/variant4-*.txt
+input/solutions/calc-sample*.txt
+input/solutions/preview-solutions.txt
+tools/study/variant4_make.py

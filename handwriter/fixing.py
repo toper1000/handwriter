@@ -1,0 +1,513 @@
+"""What a user corrects in a library - recorded in the library's own ``harvest/`` files, the way
+the author's library was corrected by hand, and applied when the library is built again
+(``making.build``).  The built library is never patched: it stays a function of the photos and
+of these files.
+
+    exclude.txt      a glyph (a symbol, a written word) that must not be used at all
+    badletters.txt   letters of a written word that must not be reused in other words
+                     (works at once: the renderer reads it at every start)
+    wordcuts.txt     where the letters of a written word are cut apart
+    edits/           ink erased from a glyph by hand (one mask per glyph)
+    <page>.txt       which pieces of ink are which symbol (``assign``, ``junk``)
+    cuts.txt         where one piece of ink is two things that touch (``cut_ink``): the page is
+                     divided again at once, the pieces keep their numbers
+
+Every function takes the ``Place`` of the library; nothing here knows about the window.
+"""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from .places import Place
+
+BY_USER = "by the user"
+
+
+def _lines(f: Path) -> list[str]:
+    return f.read_text(encoding="utf-8-sig").splitlines() if f.exists() else []
+
+
+def _write(f: Path, lines: list[str]) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def _key(line: str) -> str:
+    """What a line of one of the correction files is about (its part before the comment, before ``:``)."""
+    body = line.split("#")[0].strip()
+    return body.rsplit(":", 1)[0].strip() if ":" in body else body
+
+
+def _stamp(why: str) -> str:
+    return f"# {why or BY_USER} ({time.strftime('%Y-%m-%d')})"
+
+
+# ---- glyphs that are not to be used ---------------------------------------------------------------
+
+def excluded(place: Place) -> set[str]:
+    return {_key(ln) for ln in _lines(place.harvest / "exclude.txt") if _key(ln)}
+
+
+def exclude(place: Place, origin: str, why: str = "") -> bool:
+    """Do not use the glyph ``origin`` (as the report of a render names it: ``W3/L2/3``).  True if
+    it was not excluded before.  Takes effect with the next build."""
+    f = place.harvest / "exclude.txt"
+    lines = _lines(f)
+    if any(_key(ln) == origin for ln in lines):
+        return False
+    _write(f, lines + [f"{origin}   {_stamp(why)}"])
+    return True
+
+
+def include(place: Place, origin: str) -> bool:
+    """Take back ``exclude``.  True if there was something to take back."""
+    f = place.harvest / "exclude.txt"
+    lines = _lines(f)
+    kept = [ln for ln in lines if _key(ln) != origin]
+    if len(kept) == len(lines):
+        return False
+    _write(f, kept)
+    return True
+
+
+# ---- letters of a written word --------------------------------------------------------------------
+
+def struck(place: Place, origin: str) -> set[int]:
+    """The letters of the written word ``origin`` that are not reused (positions from 0)."""
+    out: set[int] = set()
+    for ln in _lines(place.harvest / "badletters.txt"):
+        if _key(ln) == origin:
+            out.update(int(v) for v in ln.split("#")[0].rsplit(":", 1)[1].split() if v.isdigit())
+    return out
+
+
+def strike(place: Place, origin: str, letters: list[int] | set[int], why: str = "") -> None:
+    """These letters of the written word ``origin`` are no longer taken for other words (the word
+    itself is still written whole).  Works with the next render - no build is needed."""
+    letters = sorted(set(int(k) for k in letters) - struck(place, origin))
+    if letters:
+        f = place.harvest / "badletters.txt"
+        _write(f, _lines(f) + [f"{origin}: {' '.join(map(str, letters))}   {_stamp(why)}"])
+        _forget_letters()
+
+
+def unstrike(place: Place, origin: str, letters: list[int] | set[int]) -> None:
+    """Take back ``strike`` for these letters (ties ``a-b`` written by hand are left alone)."""
+    drop = {str(int(k)) for k in letters}
+    f = place.harvest / "badletters.txt"
+    out = []
+    for ln in _lines(f):
+        if _key(ln) != origin:
+            out.append(ln)
+            continue
+        body, _, comment = ln.partition("#")
+        vals = [v for v in body.rsplit(":", 1)[1].split() if v not in drop]
+        if vals:
+            out.append(f"{origin}: {' '.join(vals)}" + (f"   #{comment}" if comment else ""))
+    _write(f, out)
+    _forget_letters()
+
+
+def _forget_letters() -> None:
+    from . import wordsynth
+    wordsynth._forget()  # (the renderer keeps the list in memory)
+
+
+# ---- where a written word is cut into its letters -------------------------------------------------
+
+def cuts_by_hand(place: Place) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    for ln in _lines(place.harvest / "wordcuts.txt"):
+        body = ln.split("#")[0].strip()
+        if ":" in body:
+            key, vals = body.rsplit(":", 1)
+            try:
+                out[key.strip()] = [int(v) for v in vals.split()]
+            except ValueError:
+                pass
+    return out
+
+
+def set_cuts(place: Place, origin: str, cuts: list[int] | None, text: str = "") -> None:
+    """The columns (in the glyph's own picture) at which the written word ``origin`` is cut between
+    its letters - one fewer than it has letters; ``[-1]`` says "do not take this word apart";
+    ``None`` takes the user's cuts back (the program's own are used again).  Next build."""
+    f = place.harvest / "wordcuts.txt"
+    lines = [ln for ln in _lines(f) if _key(ln) != origin]
+    if cuts is not None:
+        lines.append(f"{origin}: {' '.join(str(int(c)) for c in cuts)}   # {BY_USER} {text}".rstrip())
+    _write(f, lines)
+
+
+# ---- ink erased from a glyph ----------------------------------------------------------------------
+
+def _edit_file(place: Place, origin: str) -> Path:
+    return place.harvest / "edits" / (origin.replace("/", "_").replace("#", "n") + ".png")
+
+
+def erased(place: Place, origin: str) -> np.ndarray | None:
+    """The mask of what the user erased from glyph ``origin`` (True = erased), or None."""
+    f = _edit_file(place, origin)
+    return np.asarray(Image.open(f).convert("L")) > 127 if f.exists() else None
+
+
+def erase(place: Place, origin: str, mask: np.ndarray | None) -> None:
+    """Ink of the glyph ``origin`` that is not part of it (a neighbour's stroke, a speck, a bit of
+    the printed grid): ``mask`` has the shape of the glyph's picture, True where ink goes.  ``None``
+    or an empty mask takes the erasing back.  Next build."""
+    f = _edit_file(place, origin)
+    if mask is None or not np.asarray(mask).any():
+        if f.exists():
+            f.unlink()
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.where(np.asarray(mask, bool), 255, 0).astype(np.uint8)).save(f)
+
+
+def apply_edits(lib, place: Place) -> list[str]:
+    """Erase from the glyphs of a freshly built library what the user erased.  Returns the origins
+    of edits that no longer fit their glyph (it was cropped differently since: the edit is skipped
+    and should be made again)."""
+    folder = place.harvest / "edits"
+    stale: list[str] = []
+    if not folder.is_dir():
+        return stale
+    by_file = {_edit_file(place, g.origin).name: g for g in lib.glyphs if g.origin}
+    for f in sorted(folder.glob("*.png")):
+        g = by_file.get(f.name)
+        if g is None:
+            continue
+        mask = np.asarray(Image.open(f).convert("L")) > 127
+        if mask.shape != g.a.shape:
+            stale.append(g.origin)
+            continue
+        g.a = np.where(mask, 0.0, g.a).astype(g.a.dtype)
+    return stale
+
+
+# ---- which ink is which symbol: the rows of a page ------------------------------------------------
+
+_ANN = re.compile(r"@(-|\d+(?:\+\d+)*)")
+
+
+@dataclass
+class Entry:
+    """One annotated symbol (or word) of a row of ``harvest/<page>.txt``, in the order it stands there."""
+
+    index: int
+    what: str  # the text right before its annotation (the symbol or word, as far as it can be told)
+    ids: list[int]  # its pieces of ink; empty = "@-", none
+
+
+def _row(place: Place, page: str, line: int) -> tuple[list[str], int]:
+    f = place.harvest / f"{page}.txt"
+    lines = _lines(f)
+    for i, ln in enumerate(lines):
+        if re.match(rf"L{int(line)}\s*:", ln):
+            return lines, i
+    raise KeyError(f"{page}: no row L{line}")
+
+
+def entries(place: Place, page: str, line: int) -> list[Entry]:
+    lines, i = _row(place, page, line)
+    body = lines[i].split(":", 1)[1]
+    out, last = [], 0
+    for k, m in enumerate(_ANN.finditer(body)):
+        what = re.split(r"[\s{}$]+", body[last:m.start()].strip())[-1] if body[last:m.start()].strip() else ""
+        out.append(Entry(k, what, [] if m.group(1) == "-" else [int(v) for v in m.group(1).split("+")]))
+        last = m.end()
+    return out
+
+
+def assign(place: Place, page: str, line: int, index: int, ids: list[int] | set[int]) -> None:
+    """Entry ``index`` of row ``line`` is made of exactly these pieces of ink (blob numbers of the
+    prepared page).  A piece given to it is taken from whatever else in the row had it, and from
+    the page's junk."""
+    ids = sorted(set(int(v) for v in ids))
+    lines, i = _row(place, page, line)
+    head, body = lines[i].split(":", 1)
+    k = -1
+
+    def swap(m: re.Match) -> str:
+        nonlocal k
+        k += 1
+        if k == index:
+            return "@" + ("+".join(map(str, ids)) if ids else "-")
+        if m.group(1) == "-":
+            return m.group(0)
+        rest = [v for v in m.group(1).split("+") if int(v) not in ids]
+        return "@" + ("+".join(rest) if rest else "-")
+    lines[i] = head + ":" + _ANN.sub(swap, body)
+    _write(place.harvest / f"{page}.txt", lines)
+    if ids:
+        junk(place, page, ids, False)
+
+
+def junk_of(place: Place, page: str) -> set[int]:
+    out: set[int] = set()
+    for ln in _lines(place.harvest / f"{page}.txt"):
+        if ln.startswith("J:"):
+            for tok in ln.split("#")[0][2:].split():
+                a, _, b = tok.partition("-")
+                if a.isdigit():
+                    out.update(range(int(a), int(b) + 1) if b.isdigit() else [int(a)])
+    return out
+
+
+def junk(place: Place, page: str, ids: list[int] | set[int], on: bool = True) -> None:
+    """These pieces of ink are no writing (a speck, the fold, a crossed-out bit) - or, with
+    ``on=False``, they are writing after all."""
+    ids = set(int(v) for v in ids)
+    now = junk_of(place, page)
+    want = (now | ids) if on else (now - ids)
+    f = place.harvest / f"{page}.txt"
+    lines = _lines(f)
+    if on:  # what is no writing belongs to no symbol
+        def strip(m: re.Match) -> str:
+            if m.group(1) == "-":
+                return m.group(0)
+            rest = [v for v in m.group(1).split("+") if int(v) not in ids]
+            return "@" + ("+".join(rest) if rest else "-")
+        lines = [ln.split(":", 1)[0] + ":" + _ANN.sub(strip, ln.split(":", 1)[1]) if re.match(r"L\d+\s*:", ln) else ln
+                 for ln in lines]
+    elif want == now:
+        return
+    lines = [ln for ln in lines if not ln.startswith("J:")]
+    if want:
+        lines.append("J: " + " ".join(map(str, sorted(want))))
+    _write(f, lines)
+
+
+# ---- one piece of ink that is two things: cutting it ---------------------------------------------
+
+CUTS_HEAD = """\
+# Places where two things that touch are separated by hand:
+#   <page>: u0 v0 u1 v1      a straight cut through the ink, in cells of the page
+"""
+CUT_END = 4.0  # px: an open line is cut this much further at both ends (it was to end on white paper)
+LOOP = 0.25  # a line whose ends are nearer to each other than this part of its length goes around something
+
+
+@dataclass
+class Cut:
+    """What dividing the ink of a page again did to its pieces."""
+
+    new: list[int]  # pieces that are new: they belong to nothing yet
+    renamed: dict[int, int]  # a piece the rows used has another number now (the rows were told)
+    dropped: list[int]  # a piece the rows used is no more (its ink is part of another piece)
+
+
+def _cuts_file(place: Place) -> Path:
+    return place.harvest / "cuts.txt"
+
+
+def _cut_mark(n: int) -> str:
+    return f"# {BY_USER}, cut {n}"
+
+
+def ink_cuts(place: Place, page: str) -> list[list[str]]:
+    """The cuts the user made on ``page`` (``cut_ink``), oldest first: the lines of each in
+    ``harvest/cuts.txt``."""
+    groups: dict[int, list[str]] = {}
+    for ln in _lines(_cuts_file(place)):
+        m = re.search(rf"#\s*{BY_USER}, cut (\d+)\s*$", ln)
+        if m and ln.split(":", 1)[0].strip() == page:
+            groups.setdefault(int(m.group(1)), []).append(ln)
+    return [groups[k] for k in sorted(groups)]
+
+
+def forget_cuts(place: Place, page: str) -> None:
+    """Every line of ``harvest/cuts.txt`` about ``page`` goes (the page has a new photo: what was
+    cut on the old one is somewhere else now)."""
+    f = _cuts_file(place)
+    lines = _lines(f)
+    rest = [ln for ln in lines if not (":" in ln.split("#")[0] and ln.split(":", 1)[0].strip() == page)]
+    if rest != lines:
+        _write(f, rest)
+
+
+def _ids_under(labels: np.ndarray, a, b) -> set[int]:
+    """The pieces of ink a cut from point ``a`` to point ``b`` (pixels of the page raster) passes through."""
+    import cv2
+    h, w = labels.shape
+    x0, y0 = max(0, int(min(a[0], b[0])) - 3), max(0, int(min(a[1], b[1])) - 3)
+    x1, y1 = min(w, int(max(a[0], b[0])) + 4), min(h, int(max(a[1], b[1])) + 4)
+    if x1 <= x0 or y1 <= y0:
+        return set()
+    m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.line(m, (int(round(a[0])) - x0, int(round(a[1])) - y0), (int(round(b[0])) - x0, int(round(b[1])) - y0), 1, 3)
+    return {int(v) for v in np.unique(labels[y0:y1, x0:x1][m > 0]) if v > 0}
+
+
+def _referenced(place: Place, page: str) -> set[int]:
+    """Every piece of ink the rows of the page name (as a symbol's ink, as no writing; also in the
+    rows kept from a correction by hand)."""
+    from . import making
+    out = set(junk_of(place, page)) | set(making.kept_junk(place, page))
+    for ln in _lines(place.harvest / f"{page}.txt") + list(making.kept_rows(place, page).values()):
+        if re.match(r"L\d+\s*:", ln):
+            for m in _ANN.finditer(ln.split(":", 1)[1]):
+                if m.group(1) != "-":
+                    out.update(int(v) for v in m.group(1).split("+"))
+    return out
+
+
+def _follow(place: Place, page: str, old, new) -> tuple[dict[int, int], list[int]]:
+    """The page was divided again (``old`` -> ``new``, prepared pages).  A piece the rows name that
+    is no more: its number goes on to the piece that holds most of its ink now, unless the rows
+    name that one already - then it is dropped from the rows.  Returns (renamed, dropped)."""
+    from . import making
+    named = _referenced(place, page)
+    gone = sorted(k for k in named if k in old.comps and k not in new.comps)
+    if not gone:
+        return {}, []
+    taken = {k for k in named if k in new.comps}
+    renamed: dict[int, int] = {}
+    dropped: list[int] = []
+    for k in gone:
+        c = old.comps[k]
+        was = old.labels[c.y0:c.y1, c.x0:c.x1] == k
+        now = new.labels[c.y0:c.y1, c.x0:c.x1][was]
+        ids, counts = np.unique(now[now > 0], return_counts=True)
+        best = [(int(n), int(i)) for i, n in zip(ids, counts) if int(i) not in taken and n >= 0.15 * max(int(was.sum()), 1)]
+        if best:
+            renamed[k] = max(best)[1]
+            taken.add(renamed[k])
+        else:
+            dropped.append(k)
+
+    def swap(m: re.Match) -> str:
+        if m.group(1) == "-":
+            return m.group(0)
+        rest = [str(renamed.get(int(v), int(v))) for v in m.group(1).split("+") if int(v) not in dropped]
+        return "@" + ("+".join(rest) if rest else "-")
+
+    def rows(lines: list[str]) -> list[str]:
+        return [ln.split(":", 1)[0] + ":" + _ANN.sub(swap, ln.split(":", 1)[1]) if re.match(r"L\d+\s*:", ln) else ln
+                for ln in lines]
+
+    def specks(ids: set[int]) -> set[int]:
+        return {renamed.get(v, v) for v in ids if v not in dropped}
+    f = place.harvest / f"{page}.txt"
+    was_junk = junk_of(place, page)
+    lines = rows(_lines(f))
+    if specks(was_junk) != was_junk:
+        lines = [ln for ln in lines if not ln.startswith("J:")] + ["J: " + " ".join(map(str, sorted(specks(was_junk))))]
+    _write(f, lines)
+    kept, kept_junk = making.kept_rows(place, page), making.kept_junk(place, page)
+    if kept or kept_junk:
+        making._write_kept(place, page, dict(zip(kept, rows(list(kept.values())))), specks(kept_junk))
+    return renamed, dropped
+
+
+def _divide_again(place: Place, page: str, cuts: list[str], may_vanish: int, must_divide: bool) -> Cut:
+    """``harvest/cuts.txt`` becomes ``cuts`` and the page is divided into rows and pieces again
+    (from its cached ink: a quarter of a minute); the rows follow.  If that fails, or
+    ``must_divide`` and no new piece came of it, everything is put back as it was."""
+    import shutil
+
+    from . import making
+    with making.working_on(place):
+        from . import harvest
+        old = harvest.prepare(page)
+        files = [_cuts_file(place), harvest.signature_path(page), place.harvest / f"{page}.txt", making._kept_file(place, page)]
+        before = {f: (f.read_bytes() if f.exists() else None) for f in files}
+        prep_f = place.cache / f"{page}.prep.npz"
+        aside = place.cache / f"{page}.prep.before.npz"
+        if aside.exists():
+            aside.unlink()
+
+        def put_back() -> None:
+            for f, data in before.items():
+                if data is None:
+                    if f.exists():
+                        f.unlink()
+                else:
+                    f.write_bytes(data)
+            if aside.exists():
+                aside.replace(prep_f)
+        shutil.copy2(prep_f, aside)  # (a copy: the page can still be shown while it is divided again)
+        try:
+            _write(_cuts_file(place), cuts)
+            harvest._MAY_VANISH = may_vanish
+            try:
+                new = harvest.prepare_again(page)
+            finally:
+                harvest._MAY_VANISH = 0
+            fresh = sorted(set(new.comps) - set(old.comps))
+            if must_divide and not fresh:
+                raise ValueError("This line divides nothing. Draw it right through the ink where the two things touch, "
+                                 "from white paper to white paper - or once around the part that is to come off.")
+            renamed, dropped = _follow(place, page, old, new)
+        except BaseException as e:
+            put_back()
+            if isinstance(e, RuntimeError):
+                raise ValueError(f"The ink of page {page} could not be divided again ({e}). Nothing was changed.") from e
+            raise
+        aside.unlink()
+        return Cut([k for k in fresh if k not in renamed.values()], renamed, dropped)
+
+
+def cut_ink(place: Place, page: str, points: list[tuple[float, float]]) -> Cut:
+    """One piece of ink of a written page is two things that touch (the dot of an «і» of the row
+    below on a letter of this row; two words that ran into each other): it is divided along the
+    line the user drew - ``points`` in cells of the page.  A line across the place where they
+    touch, from paper to paper; or a line once around the part that is to come off (its ends near
+    each other: it is closed).
+
+    The straight pieces of the line that pass through ink go into ``harvest/cuts.txt`` and the
+    page is divided again at once: every other piece keeps its number, the bigger part of a
+    divided piece keeps its number too, the part cut off is new and belongs to nothing.  A line
+    that divides nothing is not recorded (``ValueError``)."""
+    import cv2
+
+    from . import making
+    if len(points) < 2:
+        raise ValueError("A cut is a line: press the mouse button and draw.")
+    with making.working_on(place):
+        from . import harvest
+        prep = harvest.prepare(page)
+    xy = np.array([((float(u) - prep.u0) * prep.ppc, (float(v) - prep.v0) * prep.ppc) for u, v in points], np.float32)
+    length = float(np.hypot(*np.diff(xy, axis=0).T).sum())
+    closed = len(xy) >= 4 and float(np.hypot(*(xy[-1] - xy[0]))) < LOOP * length
+    xy = cv2.approxPolyDP(xy.reshape(-1, 1, 2), 1.5, closed).reshape(-1, 2).astype(np.float64)
+    if len(xy) < 2:
+        raise ValueError("A cut is a line: press the mouse button and draw.")
+    if closed:
+        xy = np.vstack([xy, xy[:1]])
+    else:
+        for end, nxt in ((0, 1), (-1, -2)):
+            d = xy[end] - xy[nxt]
+            xy[end] = xy[end] + d / max(float(np.hypot(*d)), 1e-6) * CUT_END
+    n = len(ink_cuts(place, page)) + 1
+    lines, hit = [], set()
+    for a, b in zip(xy[:-1], xy[1:]):
+        ua, va, ub, vb = (round(float(v), 3) for v in (prep.u0 + a[0] / prep.ppc, prep.v0 + a[1] / prep.ppc,
+                                                       prep.u0 + b[0] / prep.ppc, prep.v0 + b[1] / prep.ppc))
+        # (looked up the way the cut will be made: from the rounded numbers of the file)
+        ids = _ids_under(prep.labels, ((ua - prep.u0) * prep.ppc, (va - prep.v0) * prep.ppc),
+                         ((ub - prep.u0) * prep.ppc, (vb - prep.v0) * prep.ppc))
+        if ids:
+            hit |= ids
+            lines.append(f"{page}: {ua:.3f} {va:.3f} {ub:.3f} {vb:.3f}   {_cut_mark(n)}")
+    if not lines:
+        raise ValueError("The line touches no ink. Draw it right through the ink where the two things touch.")
+    now = _lines(_cuts_file(place)) or CUTS_HEAD.splitlines()
+    return _divide_again(place, page, now + lines, len(hit), must_divide=True)
+
+
+def undo_cut(place: Place, page: str) -> Cut:
+    """The last cut the user made on ``page`` is taken back: the pieces are one again (under the
+    number the piece had before); a symbol that was given the part cut off loses it."""
+    made = ink_cuts(place, page)
+    if not made:
+        raise ValueError(f"No cut was made on page {page}.")
+    last = set(made[-1])
+    with_out = [ln for ln in _lines(_cuts_file(place)) if not (ln in last and ln.split(":", 1)[0].strip() == page)]
+    return _divide_again(place, page, with_out, may_vanish=10 ** 6, must_divide=False)
