@@ -19,6 +19,15 @@ tables and simple graphs.
 
 ## Quick start
 
+**Windows.** Install Python 3.12 or newer from [python.org](https://www.python.org/downloads/),
+get the project (`git clone https://github.com/toper1000/handwriter.git`, or *Code > Download ZIP*
+on that page, unpacked) and double-click `Handwriter.bat`. The first time it sets the program up
+by itself: it tells you what it is about to do, makes the folder `.venv` in the project folder and
+downloads the packages named in `requirements.txt` into it (about 350 MB, a few minutes). Then
+the window opens; every later start opens it at once.
+
+**By hand** (Linux, macOS - or Windows, if you prefer):
+
 ```
 git clone https://github.com/toper1000/handwriter.git
 cd handwriter
@@ -26,8 +35,8 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt     (Windows)
 .venv/bin/python -m pip install -r requirements.txt         (Linux, macOS)
 
-Handwriter.bat                      (double click; Windows)
-python -m handwriter gui            (anywhere, with the Python of .venv)
+.venv\Scripts\python -m handwriter gui                      (Windows)
+.venv/bin/python -m handwriter gui                          (Linux, macOS)
 ```
 
 All commands below are run from the project folder with that Python. Nothing else has to be
