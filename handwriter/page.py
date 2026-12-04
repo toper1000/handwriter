@@ -188,7 +188,27 @@ def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = Tru
             j += 1
         return float(c) + 0.5 if j - i < 0.7 * LOW else x
 
+    def beyond(x: float, direction: int) -> float:
+        """The squares end before the paper does.  Towards the back of a notebook a right-hand
+        page rises into the fold: the last cell and a half of it catch the light and their
+        printed lines fade, so the end of the lines - the edge found above - lies INSIDE the
+        paper (1.4 to 1.8 cells on five of the blank pages: writing began three cells from the
+        fold).  Where bare paper goes on for more than half a cell and then ends in a clear
+        drop of brightness - the crease, or the desk - the page ends there.  (Paper that goes
+        on and on is the facing page: no edge to be found that way.)"""
+        i = int(round(x))
+        k = 0
+        while 0 < i + direction * k < len(lum_u) - 1 and k < 3 * LOW and lum_u[i + direction * k] >= 0.8 * paper_lum:
+            k += 1
+        j = i + direction * k
+        if k <= 0.5 * LOW or k >= 3 * LOW or not 0 < j < len(lum_u) - 1:
+            return x
+        lo, hi = max(1, j - LOW // 3), min(len(lum_u) - 1, j + LOW // 3)
+        dd = np.diff(lum_u)[lo:hi] * (-direction)  # (the step itself, as in ``snap``)
+        return lo + int(np.argmax(dd)) + 1.0 if len(dd) else x
+
     xl, xr = crease(xl, -1), crease(xr, +1)
+    xl, xr = beyond(xl, -1), beyond(xr, +1)
     yt, yb = snap(ra, lum_v, -1), snap(rb, lum_v, +1)
     left, right = u0 + xl / LOW, u0 + xr / LOW
     top, bottom = v0 + yt / LOW, v0 + yb / LOW

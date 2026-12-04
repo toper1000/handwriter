@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "out" / "cache"
 SLIP_LEVELS = ("off", "few", "more")  # (as ``slips.LEVELS``; that module is loaded only when slips are asked for)
 MAX_PAGES = 400  # how many pages a text may take when the photos given are used again and again
-ANALYSIS_VERSION = 6  # bump when handwriter/page.py or grid.py change what they return
+ANALYSIS_VERSION = 7  # bump when handwriter/page.py or grid.py change what they return
 # Camera matching, calibrated with tools/measure_page.py so that rendered ink measures like the
 # writer's real ink on his template pages (taken with the same phone in the same weeks as the
 # blank pages).  Real W1-W5, mean (range): stroke width 0.453 mm (0.437-0.469), core amount 1.06
