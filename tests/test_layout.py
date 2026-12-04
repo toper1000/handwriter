@@ -101,6 +101,99 @@ def test_brackets_grow_around_a_fraction_but_not_around_plain_content():
     assert "stretched" in h.report and h.report["stretched"]
 
 
+def hand_with_pairs(seed: int) -> Hand:
+    """A hand that has written its brackets and bars many ways: most of them the usual one, a
+    closing bracket up around a raised term, a short bar that stands on the line like a digit
+    and the long bar of an "evaluated at"."""
+    h = hand(seed)
+    for _ in range(4):
+        h.lib.add(rect("lparen", 0.3, 1.1, 0.2))
+        h.lib.add(rect("rparen", 0.3, 1.1, 0.2))
+        h.lib.add(rect("vert", 0.1, 1.25, 0.25))
+    for _ in range(3):
+        h.lib.add(rect("rparen", 0.3, 1.6, -0.1))
+        h.lib.add(rect("vert", 0.1, 1.2, -0.02))
+        h.lib.add(rect("vert", 0.1, 1.4, 0.85))
+    return h
+
+
+def test_the_two_brackets_of_a_pair_are_alike():
+    from handwriter import layout as L
+    odd = 0
+    for seed in range(40):
+        for src in ("(x + y)^2", "1 - (1 - x)^n + (a + b)"):
+            box = row_box(hand_with_pairs(seed), parse_math(src)[0].items, 0)
+            for a, b in zip(inks(box, "lparen"), inks(box, "rparen")):
+                assert L.alike(a.g, b.g), f"seed {seed}, {src}: a closing bracket unlike the one that opens"
+        # ... and that is the rule's doing: left to themselves the two are chosen each for itself
+        h = hand_with_pairs(seed)
+        h.of_a_pair = lambda gs, got, mate=None, usual=False: got
+        box = row_box(h, parse_math("(x + y)^2")[0].items, 0)
+        odd += not L.alike(inks(box, "lparen")[0].g, inks(box, "rparen")[0].g)
+    assert odd >= 5, "the test library must hold closing brackets that do not go with the opening one"
+
+
+def test_the_bars_of_a_modulus_are_two_of_the_usual_bars_and_a_single_bar_is_any():
+    from handwriter import layout as L
+    single = set()
+    for seed in range(40):
+        for src in ("|x - 2| = 3", r"\left|x - 2\right| = 3", "|x| + |y|^2"):
+            h = hand_with_pairs(seed)
+            bars = inks(row_box(h, parse_math(src)[0].items, 0), "vert")
+            assert len(bars) in (2, 4)
+            for a, b in zip(bars[::2], bars[1::2]):
+                assert L.alike(a.g, b.g), f"seed {seed}, {src}: the two bars of a modulus differ"
+                for k in (a, b):
+                    assert k.g.desc > 0.1 * C and k.g.asc + k.g.desc < 1.8 * C, \
+                        f"seed {seed}, {src}: a bar that reads as a digit, or the long bar of another sign"
+        g = inks(row_box(hand_with_pairs(seed), parse_math("x | y")[0].items, 0), "vert")[0].g
+        single.add((g.asc, g.desc))
+    assert len(single) == 3, "a bar that stands alone is any bar he wrote"
+
+
+def test_the_rule_about_pairs_draws_no_random_number_and_leaves_good_pairs_alone():
+    from handwriter import layout as L
+    src = parse_math("(x + y)^2 + (a + b) = (x - 2)")[0].items
+    untouched = changed = 0
+    for seed in range(60):
+        with_rule, without = hand_with_pairs(seed), hand_with_pairs(seed)
+        without.of_a_pair = lambda gs, got, mate=None, usual=False: got
+        a, b = row_box(with_rule, src, 0), row_box(without, src, 0)
+        assert with_rule.rng.bit_generator.state == without.rng.bit_generator.state, "the rule drew a random number"
+        if all(L.alike(x.g, y.g) for x, y in zip(inks(b, "lparen"), inks(b, "rparen"))):
+            # nothing for the rule to do: the formula is written glyph for glyph as without it
+            assert [(k.g.id, k.x, k.y) for k in a.inks] == [(k.g.id, k.x, k.y) for k in b.inks]
+            untouched += 1
+        else:
+            changed += 1
+    assert untouched >= 5 and changed >= 5
+
+
+def test_an_exponent_after_a_bracket_stands_by_the_top_of_the_bracket():
+    """Its foot is as far under the top of the bracket as he writes it - not at a height above the
+    line taken from his exponents after brackets of any size (after an ordinary bracket it then
+    stood at the top of the bracket, a row up)."""
+    def measured(seed: int) -> Hand:
+        h = hand(seed)
+        # his exponents after a «)»: brackets reaching 1.0 to 1.9 cells up, the foot of the
+        # exponent always about half a cell under the top
+        h.st = {"scripts": [dict(kind="sup", base="rparen", level=0, dx=0.1, base_h=t, base_d=0.2, raise_=t - u,
+                                 bottom=t - u, top=t - u + 0.6, h=0.6)
+                            for t, u in ((1.0, 0.45), (1.1, 0.5), (1.2, 0.55), (1.4, 0.5), (1.6, 0.45), (1.7, 0.55),
+                                         (1.8, 0.5), (1.9, 0.5))]}
+        return h
+
+    feet = set()
+    for seed in range(30):
+        box = row_box(measured(seed), parse_math("(x + y)^2")[0].items, 0)
+        two, bracket = inks(box, "2")[0], inks(box, "rparen")[0]
+        foot = -two.y / C  # (the line the exponent stands on, cells above the line of the row)
+        under = bracket.g.asc / C - foot
+        assert 0.4 <= under <= 0.6, f"seed {seed}: the foot of the exponent {under:.2f} cell under the top of the bracket"
+        feet.add(round(foot, 2))
+    assert len(feet) > 1, "... and not always at the same height"
+
+
 def test_missing_glyph_is_an_error_not_a_substitution():
     with pytest.raises(MissingGlyph) as e:
         row_box(hand(), parse_math(r"x \cup y")[0].items, 0)

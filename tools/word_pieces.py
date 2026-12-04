@@ -120,15 +120,15 @@ def main() -> None:
         return
     W = 1800
     x = y = row_h = 0
-    places = []
+    spots = []
     for t in tiles:
         if x + t.width > W:
             x, y, row_h = 0, y + row_h + 10, 0
-        places.append((x, y))
+        spots.append((x, y))
         x += t.width + 14
         row_h = max(row_h, t.height)
     sheet = Image.new("RGB", (W, y + row_h + 4), (255, 255, 255))
-    for t, p in zip(tiles, places):
+    for t, p in zip(tiles, spots):
         sheet.paste(t, p)
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)

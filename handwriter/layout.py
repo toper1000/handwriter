@@ -241,6 +241,43 @@ class Hand:
         self.recent.append(g.id)
         return g
 
+    def stands_usual(self, gs: list[Glyph], g: Glyph) -> bool:
+        """Does this instance begin and end where most of his instances of the symbol do?  (The
+        measure ``choose`` has for a symbol between words.)"""
+        real = [x for x in gs if x.source != "synth"] or gs
+        tall = float(np.median([x.h for x in real]))
+        return (abs(g.desc - float(np.median([x.desc for x in real]))) <= max(0.12 * C, 0.15 * tall)
+                and abs(g.asc - float(np.median([x.asc for x in real]))) <= max(0.15 * C, 0.2 * tall))
+
+    def of_a_pair(self, gs: list[Glyph], got: Glyph, mate: Glyph | None = None, usual: bool = False) -> Glyph:
+        """``got`` - the instance just chosen for one of two brackets or bars that belong together -
+        if it can stand there: like ``mate``, the one that opens the pair (``alike``), and, where
+        ``usual`` is asked for, standing where he usually puts the symbol.  Else the instance
+        that can and was used longest ago.
+
+        No random number is drawn here, and an instance that can stand is never exchanged: a
+        document without such a pair is written exactly as it was without this rule.  (After an
+        exchange the line is as much wider or narrower as the two instances differ, and what
+        follows may be broken into lines differently.)"""
+        def fits(g: Glyph) -> bool:
+            return (mate is None or alike(mate, g)) and (not usual or self.stands_usual(gs, g))
+
+        if fits(got):
+            return got
+        ok = [g for g in self._allowed(gs) if g.source != "synth" and fits(g)]
+        if not ok:
+            return got
+        seen = {gid: i for i, gid in enumerate(self.recent)}  # (the place of its last use)
+
+        def off(g: Glyph) -> float:
+            return max(abs(g.asc - mate.asc), abs(g.desc - mate.desc)) if mate is not None else 0.0
+
+        best = min(ok, key=lambda g: (g.quality < 0.7, seen.get(g.id, -1), off(g), g.id))
+        if self.recent and self.recent[-1] == got.id:
+            self.recent.pop()  # (it was not written after all)
+        self.recent.append(best.id)
+        return best
+
     def pick(self, label: str, level: int = 0, want_h: float | None = None, want_w: float | None = None) -> Glyph:
         level = min(level, 1)
         gs = self.lib.variants(label, level)
@@ -388,11 +425,19 @@ class Hand:
         v = vals[int(self.rng.integers(len(vals)))]
         return float(np.clip(v, med - 1.3 * mad, med + 1.3 * mad))
 
-    def script_geom(self, kind: str, base_label: str = "") -> tuple[float, float]:
+    def script_geom(self, kind: str, base_label: str = "", top: float | None = None) -> tuple[float, float]:
         """(gap after the base, raise of the script baseline above the base baseline) in pixels.
 
         Indices of letters hang just below the line; limits at an evaluation bar or a closing
-        bracket sit at its foot and head: the two are measured separately."""
+        bracket sit at its foot and head: the two are measured separately.
+
+        ``top``: how far what the script belongs to reaches above the line.  An exponent after a
+        closing bracket or a bar is placed by it: he writes its foot a quarter of a cell to a
+        cell under the top of the bracket, half a cell as a rule - after a low bracket low, after
+        a tall one high (his 20 exponents after a «)»: the foot 0.4 to 1.4 cells above the line,
+        but 0.2 to 1.0 under the top).  Taken as a height above the line alone, an exponent after
+        an ordinary bracket could get the height he gives one after a tall bracket, and stood a
+        row up, its foot at the top of the bracket («(1 - p)ⁿ»)."""
         bars = ("vert", "rbrack", "rparen", "rbrace", "evalbar")
         at_bar = base_label in bars
         recs = [r for r in self._records("scripts", kind=kind) if (r.get("base") in bars) == at_bar]
@@ -400,6 +445,11 @@ class Hand:
         if len(same) >= 6:
             recs = same
         dx = self._robust(recs, "dx", 0.03) * C
+        if kind == "sup" and at_bar and top is not None:
+            under = [dict(v=r["base_h"] - r["raise_"]) for r in recs
+                     if r.get("base_h") is not None and r.get("raise_") is not None]
+            if len(under) >= 4:
+                return dx, top - self._robust(under, "v", 0.5) * C
         rise = self._robust(recs, "raise_", (0.9 if at_bar else 0.6) if kind == "sup" else (-0.7 if at_bar else -0.22)) * C
         return dx, rise
 
@@ -499,7 +549,9 @@ def row_atoms(hand: Hand, nodes: list, level: int, flatten: bool = False, mark_b
 
     count = len([n for n in nodes if not isinstance(n, mp.Space)])
     seen = 0
-    for n in nodes:
+    moduli = bar_pairs(nodes) if hand.lib.variants("vert", min(level, 1)) else {}
+    bars: dict[int, Glyph] = {}
+    for idx, n in enumerate(nodes):
         if isinstance(n, mp.Space):
             pending += {"thin": 0.12, "med": 0.25, "quad": 0.9, "qquad": 1.6, "neg": -0.05}[n.kind] * C
             continue
@@ -527,7 +579,10 @@ def row_atoms(hand: Hand, nodes: list, level: int, flatten: bool = False, mark_b
             cls = "open" if side == "open" else "close"
             push(Atom(None, deferred=(n.label, side, -gid[0]), first=(n.label, cls), last=(n.label, cls), level=level))
             continue
-        b = node_box(hand, n, level)
+        if idx in moduli:
+            b, bars[idx] = modulus_bar(hand, n, level, bars.get(moduli[idx]))
+        else:
+            b = node_box(hand, n, level)
         if b is None:
             continue
         if b.tall:
@@ -570,7 +625,12 @@ def resolve_brackets(hand: Hand, atoms: list[Atom]) -> None:
         asc = max([b.asc for b in boxes], default=0.0)
         desc = max([b.desc for b in boxes], default=0.0)
         plain = not any(b.tall for b in boxes)
-        g, dy = bracket_glyph(hand, label, at.level, 0.0 if plain else asc + 0.03 * C, 0.0 if plain else desc)
+        # (the bracket that opened this pair, if it is among these atoms: it was given its glyph
+        # a moment ago, and the one that closes is to be like it)
+        opened = atoms[j].box.inks[0].g if side == "close" and j is not None and atoms[j].box is not None \
+            and len(atoms[j].box.inks) == 1 else None
+        g, dy = bracket_glyph(hand, label, at.level, 0.0 if plain else asc + 0.03 * C, 0.0 if plain else desc,
+                              mate=opened, paired=plain and j is not None)
         box = glyph_box(g, label)
         if dy:
             box = box.shifted(0.0, dy)
@@ -804,8 +864,22 @@ def fn_box(hand: Hand, name: str, level: int) -> Box:
     return out
 
 
-def script_box(hand: Hand, n: mp.Script, level: int) -> Box:
-    base = node_box(hand, n.base, level) if n.base is not None else Box()
+def modulus_bar(hand: Hand, n, level: int, mate: Glyph | None) -> tuple[Box, Glyph]:
+    """One of the two bars of a modulus written with plain bars (``mate``: the bar that opened it,
+    for the one that closes): chosen as any symbol is, then held to what a pair of his is
+    (``Hand.of_a_pair``).  The closing bar may carry an exponent."""
+    g = hand.pick("vert", level)
+    g = hand.of_a_pair(hand.lib.variants("vert", min(level, 1)), g, mate, usual=True)
+    box = glyph_box(g, "vert")
+    if isinstance(n, mp.Script):
+        box = script_box(hand, n, level, base=box)
+    return box, g
+
+
+def script_box(hand: Hand, n: mp.Script, level: int, base: Box | None = None) -> Box:
+    """A symbol with its exponent, index and primes (``base``: its box, when it is made already)."""
+    if base is None:
+        base = node_box(hand, n.base, level) if n.base is not None else Box()
     out = Box(first=base.first, last=base.last)
     out.add(base, 0.0)
     x = base.w
@@ -820,7 +894,9 @@ def script_box(hand: Hand, n: mp.Script, level: int) -> Box:
         if part is None:
             continue
         sb = row_box(hand, part.items, level + 1)
-        dx, rise = hand.script_geom(kind, base.last[0])
+        # (at full size an exponent after a bracket is placed by the top of the bracket; inside an
+        # index or an exponent everything is small-scale and its rise is halved below, as it was)
+        dx, rise = hand.script_geom(kind, base.last[0], top=base.asc if level == 0 else None)
         bars = [k for k in sb.inks if k.g.label == "fracbar"] if kind == "sup" else []
         if bars:
             # A fraction as an exponent: he writes its BAR level with the top of the letter, the
@@ -996,8 +1072,42 @@ def sqrt_box(hand: Hand, n: mp.Sqrt, level: int) -> Box:
     return out
 
 
-def bracket_glyph(hand: Hand, label: str, level: int, up: float, down: float) -> tuple[Glyph, float]:
-    """A bracket for content reaching ``up`` above and ``down`` below the baseline: (glyph, y shift)."""
+# The two brackets of a pair are written one after the other and come out alike.  Of his own pairs
+# - an opening bracket and the closing one after it in the same row, 138 of them on the pages of
+# symbols and the sample pages - nine in ten differ by less than a third of a cell in how far they
+# reach up, and in how far down; so do the two bars of his moduli.  Chosen each for itself, an
+# opening bracket of 1.2 cells that stood on the line got a closing one he had written around a
+# raised term, reaching 1.6 cells up, and the exponent after it stood a cell above the line
+# («(1 - p)ⁿ»); a modulus began with the short bar of a «P(A|H)» in a numerator and ended with
+# the long one of an "evaluated at": «|0,17 - 0,18|» read «10,17 - 0,18|».
+PAIR = 0.35 * C
+
+
+def alike(a: Glyph, b: Glyph) -> bool:
+    """Can these two be the two brackets (or bars) of one pair?"""
+    return abs(a.asc - b.asc) <= PAIR and abs(a.desc - b.desc) <= PAIR
+
+
+def bar_pairs(nodes: list) -> dict[int, int | None]:
+    """The bars of moduli among the nodes of a row: index of a bar -> None for one that opens,
+    the index of its opening bar for one that closes.  Two bars in a row are a modulus, four are
+    two; a single one («P(A|H)») or any odd number is left alone."""
+    at = [i for i, n in enumerate(nodes) if _plain_bar(n) is not None]
+    if not at or len(at) % 2:
+        return {}
+    return {i: (None if k % 2 == 0 else at[k - 1]) for k, i in enumerate(at)}
+
+
+def _plain_bar(n) -> "mp.Sym | None":
+    if isinstance(n, mp.Script) and n.base is not None:
+        n = n.base
+    return n if isinstance(n, mp.Sym) and n.label == "vert" and not n.tall else None
+
+
+def bracket_glyph(hand: Hand, label: str, level: int, up: float, down: float, mate: Glyph | None = None,
+                  paired: bool = False) -> tuple[Glyph, float]:
+    """A bracket for content reaching ``up`` above and ``down`` below the baseline: (glyph, y shift).
+    ``paired``: it is one of two around ordinary content; ``mate``: the one that opened the pair."""
     need = up + down
     gs = hand.lib.variants(label, min(level, 1))
     if not gs:
@@ -1009,6 +1119,10 @@ def bracket_glyph(hand: Hand, label: str, level: int, up: float, down: float) ->
     # been used a numerator's bracket was taken for «M(X)»: half as tall as the letters
     fit = [x for x in gs if abs(x.h - want) <= 0.22 * want]
     g = hand.choose(fit if len(fit) >= 3 else gs, want_h=want)
+    if paired and need <= 0:
+        # (a bar that stands on the line like a digit is a «1» to the reader: the bars of a
+        # modulus are two of his usual bars)
+        g = hand.of_a_pair(fit if len(fit) >= 3 else gs, g, mate, usual=label == "vert")
     if need > g.h * 1.12:
         g = ops.stretch_along_y(g, need + 0.08 * C)
         hand.note("stretched", BY_LABEL[label].name if label in BY_LABEL else label)
@@ -1022,8 +1136,11 @@ def delim_box(hand: Hand, n: mp.Delim, level: int) -> Box:
     up, down = (0.0, 0.0) if plain else (body.asc + 0.03 * C, body.desc)
     out = Box()
     x = 0.0
+    pair = plain and bool(n.left and n.right)
+    opened: Glyph | None = None
     if n.left:
-        g, dy = bracket_glyph(hand, n.left, level, up, down)
+        g, dy = bracket_glyph(hand, n.left, level, up, down, paired=pair)
+        opened = g if pair else None
         out.add(glyph_box(g, n.left), 0.0, dy)
         x = g.w + (hand.gap((n.left, "open"), body.first, level) if body.inks else 0.02 * C)
         out.first = (n.left, "open")
@@ -1033,7 +1150,8 @@ def delim_box(hand: Hand, n: mp.Delim, level: int) -> Box:
     x += body.w
     if n.right:
         label = n.right
-        g, dy = bracket_glyph(hand, label, level, up if not plain else 0.0, down if not plain else 0.0)
+        g, dy = bracket_glyph(hand, label, level, up if not plain else 0.0, down if not plain else 0.0,
+                              mate=opened, paired=pair)
         if n.left is None and label == "vert":
             # an "evaluated at" bar is always drawn tall
             want = max(body.asc + body.desc, 1.5 * C) + 0.25 * C
