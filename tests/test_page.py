@@ -50,3 +50,21 @@ def test_a_page_begins_at_its_fold_also_where_the_squares_fade_before_it():
         found = g.margin_u - g.left
         assert abs(found - cells) < 0.15, f"squares faded {faded} cells before the fold: {found:.2f} cells from the fold to the margin line, drawn {cells:.2f}"
         assert abs(g.text_left - (g.left + 1.3)) < 1e-6  # (writing starts beside the fold)
+
+
+def test_where_the_squares_fade_before_the_fold_the_cells_are_as_wide_as_the_others():
+    """Where the squares of a page cannot be seen beside its fold, the grid rests on nothing: the
+    fit made the cells there a fifth too wide on this drawn page, a third on the author's, and
+    on one of his it slipped by a printed line.  Writing begins there - a bar of a formula came
+    out as a wide S (the user: "the «/» looks a bit strange").  The grid is continued straight
+    from where the squares end."""
+    for faded in (1.6, 2.5):
+        photo, _ = drawn_page(faded)
+        g = analyze_page(photo, with_ink=False)
+        widest, narrowest = 0.0, 9.0
+        for v in np.arange(g.top + 2.0, g.bottom - 2.0, 3.0):
+            u = np.arange(g.left, g.left + 6.01, 0.5)
+            x, _y = g.grid.to_px(u, np.full_like(u, v))
+            wide = np.diff(x) / (0.5 * CELL)  # half cells, in drawn half cells
+            widest, narrowest = max(widest, float(wide.max())), min(narrowest, float(wide.min()))
+        assert 0.92 < narrowest and widest < 1.08, f"squares faded {faded} cells before the fold: cells beside it {narrowest:.2f} .. {widest:.2f} times as wide as drawn"

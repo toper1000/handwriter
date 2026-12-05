@@ -333,6 +333,29 @@ def test_a_heading_is_not_left_alone_at_the_foot_of_a_page():
     assert kinds[0] == ["text"] * 5 and kinds[1] == ["heading", "text"]
 
 
+def test_a_heading_goes_over_with_the_line_under_it():
+    """Room for a heading and one line is looked for before the heading is placed - but the line
+    under it may need more: a tail takes a row, a system many.  Then the heading must not stay
+    behind on the last lines of the page («№6» at the foot of a page, its problem overleaf)."""
+    rows = r" \\ ".join(f"{i}, & x = {i}" for i in range(4))
+    for under in ("$y = \\frac{1}{\\frac{1}{2}}$", "$$y = \\begin{cases} " + rows + " \\end{cases}$$"):
+        h = with_brace(2)
+        comp = Composer(h, np.random.default_rng(2))
+        text = "\n\n".join(["тоді"] * 5) + "\n\n# 5\n\n" + under + "\n"
+        areas = [Area(2.0, 30.0, 3.0, 15.0, 3.0), Area(2.0, 30.0, 3.0, 40.0, 3.0)]
+        pages, overflow = comp.compose(parse_document(text), areas)
+        assert not overflow
+        kinds = [[ln.kind for ln in p.lines] for p in pages]
+        assert kinds[0] == ["text"] * 5, kinds
+        assert kinds[1][0] == "heading" and len(kinds[1]) == 2, kinds
+    # ... and a heading that is all there is on its page stays where it is
+    h = with_brace(2)
+    comp = Composer(h, np.random.default_rng(2))
+    tall = "$$y = \\begin{cases} " + r" \\ ".join(f"{i}, & x = {i}" for i in range(9)) + " \\end{cases}$$"
+    pages, overflow = comp.compose(parse_document("# 5\n\n" + tall + "\n"), [Area(2.0, 30.0, 3.0, 15.0, 3.0)] * 3)
+    assert [ln.kind for ln in pages[0].lines][0] == "heading"
+
+
 def test_a_sign_stands_within_the_height_of_its_neighbours():
     """A minus he wrote high is his writing and is used - but between two small symbols it is not
     left at their top edge («x⁻1» for «x - 1»), and a multiplication dot is not left at the foot
@@ -446,4 +469,130 @@ def test_a_tail_deep_in_a_digit_of_the_next_line_moves_that_line_down():
     assert rows(1.6, "$720$") == 3  # 0.45 cell into the digits: a row more
     assert rows(1.25, "$720$") == 2  # touches their tops: left as it is
     assert rows(1.6, "$xyz$") == 2  # letters of a formula under a tail: left
+
+
+def with_brace(seed: int = 0) -> Hand:
+    """A hand that can write a system (a brace and rows)."""
+    h = hand(seed)
+    h.lib.add(rect("casesbrace", 0.4, 1.4, 0.6))
+    return h
+
+
+def reach(line) -> tuple[float, float]:
+    """The highest and the lowest ink of a placed line, in cells down the page."""
+    inks_ = line.box.inks
+    return (min(line.v + (k.y - k.g.asc * k.sy) / C for k in inks_),
+            max(line.v + (k.y + k.g.desc * k.sy) / C for k in inks_))
+
+
+def test_a_table_of_many_rows_and_a_brace_over_many_lines_keep_clear_of_the_lines_around_them():
+    """A line is moved down as far as it takes - under a table of five rows, under a brace over
+    seven lines, and such a block under the line before it.  (Five rows were the most a line was
+    ever moved: the last row of a table was written over, a tall brace ran into the lines above
+    and below it - the user, 2026-12-05.)"""
+    rows = r" \\ ".join(f"{i}, & x = {i}" for i in range(7))
+    table = "\n".join("| $x$ | $1$ | $2$ |" for _ in range(5))
+    text = "тоді тоді\n\n$$y = \\begin{cases} " + rows + " \\end{cases}$$\n\nтоді тоді\n\n" + table + "\n\nтоді тоді\n"
+    for seed in range(4):
+        h = with_brace(seed)
+        pages, over = Composer(h, h.rng).compose(parse_document(text), [Area(2.0, 30.0, 3, 90, 3)])
+        assert not over
+        lines = pages[0].lines
+        assert len(lines) == 5
+        spans = [reach(ln) for ln in lines]
+        for i, ((t0, b0), (t1, b1)) in enumerate(zip(spans, spans[1:])):
+            assert t1 > b0, f"seed {seed}: line {i + 1} begins {b0 - t1:.2f} cells inside the one above"
+
+
+def test_no_line_is_written_beside_the_rows_of_a_system_or_of_a_table():
+    """Two lines are kept apart column by column - letters may interleave.  The rows of a system
+    or of a table are one thing, though: a short line whose columns are free (a heading in the
+    middle of the page) was written next to the last rows of a system - «№5» beside the brace of
+    F(x), the user's pack 11 - and a system under a short line could rise beside that line."""
+    rows = r" \\ ".join(f"{i}, & x = {i}" for i in range(7))
+    system = "$$y = \\begin{cases} " + rows + " \\end{cases}$$"
+    table = "\n".join("| $x$ | $1$ |" for _ in range(4))
+    for block in (system, table):
+        text = "тоді тоді\n\n" + block + "\n\n# тоді\n\n" + block + "\n"
+        for seed in range(4):
+            h = with_brace(seed)
+            pages, over = Composer(h, h.rng).compose(parse_document(text), [Area(2.0, 30.0, 3, 90, 3)])
+            assert not over
+            first, heading, second = pages[0].lines[1:4]
+            assert heading.kind == "heading"
+            assert heading.u > first.u + first.box.w / C, "the heading of this test must stand right of the block"
+            low = reach(first)[1]
+            assert heading.v > low and reach(heading)[0] > low - 0.35, f"seed {seed}: the heading stands beside the block above it"
+            assert reach(second)[0] >= heading.v, f"seed {seed}: the block rises beside the heading above it"
+
+
+def test_the_first_row_of_a_system_keeps_its_distance_from_the_line_above():
+    """A system rises over its own line by half its height; its first row is a line of writing
+    under the line above, not a numerator under it: it keeps ``compose.UNDER`` of paper under
+    that line's baseline.  (A fifth of a cell under the ink above was all that was asked: «№3»
+    sat on the first row of the system of its problem.)"""
+    from handwriter.compose import UNDER
+    rows = r"0, & x = 0 \\ \frac{1}{4}, & x = 1 \\ \frac{1}{2}, & x = 2 \\ 1, & x = 3"
+    text = "тоді тоді\n\n# тоді\n\n$$y = \\begin{cases} " + rows + " \\end{cases}$$\n"
+    for seed in range(6):
+        h = with_brace(seed)
+        pages, over = Composer(h, h.rng).compose(parse_document(text), [Area(2.0, 30.0, 3, 90, 3)])
+        heading, system = pages[0].lines[1:3]
+        assert heading.kind == "heading"
+        gap = reach(system)[0] - heading.v
+        assert gap >= UNDER - 1e-6, f"seed {seed}: the system begins {gap:.2f} cells under the heading"
+
+
+def test_a_table_or_a_system_at_the_foot_of_a_page_goes_to_the_next_page_whole():
+    """The tail of a letter may hang under the last line of a page; the rows of a table must all
+    be on the paper."""
+    table = "\n".join("| $x$ | $1$ | $2$ |" for _ in range(5))
+    text = "тоді\n\nтоді\n\n" + table + "\n"
+    h = hand()
+    pages, over = Composer(h, h.rng).compose(parse_document(text), [Area(2.0, 30.0, 3, 13, 3), Area(2.0, 30.0, 3, 40, 3)])
+    assert not over and len(pages) == 2
+    assert len(pages[0].lines) == 2 and len(pages[1].lines) == 1  # the table did not fit under the two lines
+    low = reach(pages[1].lines[0])[1]
+    assert low <= 40 + 1.0
+
+
+def test_rows_with_fractions_stand_clear_of_each_other_in_a_system_and_in_a_table():
+    """Rows of numbers and letters stand two cells apart, as they did; a row with a fraction is
+    as much lower as its fraction needs (in a system), in a table the rule lies between the
+    fractions, not through them."""
+    def halves(box):
+        """Per fraction, from the top: (lowest ink of its denominator, highest ink of its numerator)."""
+        out = []
+        for bar in sorted(inks(box, "fracbar"), key=lambda k: k.y):
+            if bar.g.w * bar.sx > 2.0 * C:
+                continue  # (a rule of a table)
+            mine = [k for k in box.inks if k.g.label.isdigit() and bar.x - 0.3 * C <= k.x <= bar.x + bar.g.w * bar.sx
+                    and abs(k.y - bar.y) < 1.2 * C]  # (the digits of this bar, not of the rows above and below)
+            num = [k for k in mine if k.y < bar.y - 0.2 * C]
+            den = [k for k in mine if k.y > bar.y + 0.2 * C]
+            if num and den:
+                out.append((max(k.y + k.g.desc * k.sy for k in den), min(k.y - k.g.asc * k.sy for k in num)))
+        return out
+
+    src = r"y = \begin{cases} \frac{1}{2}, & x = 1 \\ \frac{3}{2}, & x = 2 \\ \frac{5}{2}, & x = 3 \end{cases}"
+    box = row_box(with_brace(), parse_math(src)[0].items, 0)
+    fr = halves(box)
+    assert len(fr) == 3
+    for (low, _), (_, high) in zip(fr, fr[1:]):
+        assert high - low >= 0.1 * C, "the numerator of a row stands in the denominator of the row above"
+    # ... and rows without anything tall are where they were: two cells apart
+    plain = row_box(with_brace(), parse_math(r"\begin{cases} x = 1 \\ y = 2 \\ x = 3 \end{cases}")[0].items, 0)
+    ys = sorted(k.y for k in inks(plain, "eq"))
+    assert [round((b - a) / C, 3) for a, b in zip(ys, ys[1:])] == [2.0, 2.0]
+
+    h = hand()
+    doc = parse_document("| $x$ | $\\frac{1}{2}$ |\n| $y$ | $\\frac{3}{2}$ |\n| $z$ | $\\frac{5}{2}$ |\n")
+    tb = Composer(h, h.rng).table_box(doc.blocks[0])
+    fr = halves(tb)
+    assert len(fr) == 3
+    rules = sorted((k for k in inks(tb, "fracbar") if k.g.w * k.sx > 2.0 * C), key=lambda k: k.y)
+    assert len(rules) == 2
+    for (low, _), (_, high), rule in zip(fr, fr[1:], rules):
+        top, bot = rule.y - rule.g.asc * rule.sy, rule.y + rule.g.desc * rule.sy
+        assert low < top and bot < high, "a rule of the table goes through a fraction"
 

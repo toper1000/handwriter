@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .grid import Grid, detect_grid
+from .grid import Grid, detect_grid, straighten
 from .imageio import srgb_to_linear
 from .ink import extract_ink, paper_level, rectify
 
@@ -76,7 +76,7 @@ def _edge(profile: np.ndarray, inside_from: int, direction: int, plateau: float)
     return j + direction * float(np.clip(frac, 0, 1)) + 0.5
 
 
-def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = True) -> PageGeom:
+def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = True, _straight: bool = False) -> PageGeom:
     grid = grid or detect_grid(rgb)
     lin = srgb_to_linear(rgb)
     paper = paper_level(lin)
@@ -208,6 +208,7 @@ def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = Tru
         return lo + int(np.argmax(dd)) + 1.0 if len(dd) else x
 
     xl, xr = crease(xl, -1), crease(xr, +1)
+    xl_seen, xr_seen = xl, xr  # (where the squares of the page end)
     xl, xr = beyond(xl, -1), beyond(xr, +1)
     yt, yb = snap(ra, lum_v, -1), snap(rb, lum_v, +1)
     left, right = u0 + xl / LOW, u0 + xr / LOW
@@ -256,6 +257,19 @@ def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = Tru
     else:
         fold = "unknown"
         notes.append("could not tell which side the fold is on; treating the page as a right-hand page")
+
+    # The squares fade before the fold (``beyond``): beside the fold the grid rests on nothing -
+    # cells a third too wide, on one page slipped by a printed line - and what is written there
+    # is drawn out and bent with it.  It is continued straight from where the squares are seen,
+    # and the page is read once more with that grid.
+    faded = (fold == "left" and xl < xl_seen) or (fold == "right" and xr > xr_seen)
+    if faded and not _straight:
+        if fold == "left":
+            mended = straighten(grid, "left", left, u0 + xl_seen / LOW, top, bottom)
+        else:
+            mended = straighten(grid, "right", right, u0 + xr_seen / LOW, top, bottom)
+        if mended:
+            return analyze_page(rgb, grid, with_ink, _straight=True)
 
     # Where the writer starts and stops, measured on his pages (13 pages, two notebooks):
     # on left-hand pages his lines start 1.1-1.3 cells after the margin line and the longest end

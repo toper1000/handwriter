@@ -79,6 +79,7 @@ class Ink:
     hard: bool = False  # part of a tall structure (fraction, limits, system): lines keep clear of it
     soft: bool = False  # an underline: never "hard", whatever its length
     fixed: bool = False  # a drawing: stands exactly where it is put (its strokes have their own unrest)
+    block: bool = False  # a row of a system or of a table: no line is written beside the rows (compose.stands_beside)
 
 
 @dataclass
@@ -95,7 +96,8 @@ class Box:
     def add(self, other: "Box", dx: float, dy: float = 0.0) -> None:
         self.tall = self.tall or other.tall
         for k in other.inks:
-            self.inks.append(Ink(k.g, k.x + dx, k.y + dy, k.gain, k.sx, k.sy, k.shear, k.rot, k.hard, k.soft, k.fixed))
+            self.inks.append(Ink(k.g, k.x + dx, k.y + dy, k.gain, k.sx, k.sy, k.shear, k.rot, k.hard, k.soft, k.fixed,
+                                 k.block))
         self.w = max(self.w, dx + other.w)
         self.asc = max(self.asc, other.asc - dy)
         self.desc = max(self.desc, other.desc + dy)
@@ -1194,8 +1196,33 @@ def accent_box(hand: Hand, n: mp.Accent, level: int) -> Box:
     return out
 
 
+ROW_PITCH = 2.0 * C  # the rows of a system, of a piecewise definition stand two cells apart
+ROW_CLEAR = 0.15 * C  # ... and where a row holds a fraction, this much paper is left between two rows
+
+
+def rows_apart(above: Box, below: Box) -> float:
+    """How far under the row ``above`` the row ``below`` of a system stands.  Two cells; a row with
+    a fraction (a root, a sum ...) is as much lower - in half cells - as it needs to stand clear
+    of the row above, looked at column by column: the tail of a letter beside a fraction is no
+    reason.  (Seven rows of fractions two cells apart: every numerator stood in the denominator
+    over it.)"""
+    if not (above.tall or below.tall):
+        return ROW_PITCH
+    width = 0.25 * C
+    bottom: dict[int, float] = {}
+    for k in above.inks:
+        for b in range(int(k.x // width), int((k.x + k.g.w * k.sx) // width) + 1):
+            bottom[b] = max(bottom.get(b, -1e9), k.y + k.g.desc * k.sy)
+    step = ROW_PITCH
+    while step < 3.0 * ROW_PITCH:
+        if all(step + k.y - k.g.asc * k.sy >= bottom.get(b, -1e9) + ROW_CLEAR
+               for k in below.inks for b in range(int(k.x // width), int((k.x + k.g.w * k.sx) // width) + 1)):
+            break
+        step += 0.5 * C
+    return step
+
+
 def cases_box(hand: Hand, n: mp.Cases, level: int) -> Box:
-    pitch = 2.0 * C
     rows = []
     for r in n.rows:
         cells = [row_box(hand, c.items, level) for c in r]
@@ -1207,8 +1234,10 @@ def cases_box(hand: Hand, n: mp.Cases, level: int) -> Box:
             rb.add(cb, x)
             x += cb.w
         rows.append(rb)
-    k = len(rows)
-    total = (k - 1) * pitch
+    at = [0.0]  # where every row stands under the first
+    for a, b in zip(rows, rows[1:]):
+        at.append(at[-1] + rows_apart(a, b))
+    total = at[-1]
     top = -total / 2 - 0.45 * C  # baseline of the first row relative to the outer baseline
     up = -top + rows[0].asc
     down = top + total + rows[-1].desc
@@ -1219,10 +1248,15 @@ def cases_box(hand: Hand, n: mp.Cases, level: int) -> Box:
     out = Box(first=("casesbrace", "open"))
     out.add(glyph_box(g, "casesbrace"), 0.0, (down + 0.05 * C) - g.desc)
     x = g.w + 0.12 * C
-    for i, rb in enumerate(rows):
-        out.add(rb, x, top + i * pitch)
+    for rb, y in zip(rows, at):
+        out.add(rb, x, top + y)
     out.last = rows[-1].last
     out.tall = True
+    if len(rows) >= 3:
+        # (three rows and more reach further from their line than anything else in a formula:
+        # they are one thing, and nothing is written beside them)
+        for k in out.inks:
+            k.block = True
     return out
 
 

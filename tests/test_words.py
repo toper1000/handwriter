@@ -615,6 +615,45 @@ def test_a_loop_letter_is_not_cut_in_two_with_its_upstroke(lib):
     assert tried > 100, tried
 
 
+def test_what_hangs_under_the_line_is_not_taken_away_at_the_end_of_a_word(lib):
+    """A piece from the middle of a written word may end a word.  The stroke that ran on to its
+    old neighbour is cut off, what is left of it behind the word - a speck at the line - goes.
+    Not the loop of a «у», «д», «з», not the tail of a «р» in the piece: what hangs deep under
+    the line is the letters' own.  (The band of the cut stroke holds the stem of a «у» too
+    where the stroke comes back up through it: the loop hung apart and went as a speck -
+    «порядку» with the «у» of «кулі», "almost fully erased", the user.  The tail of the «р»
+    of «отримаємо», pale where it leaves the line, went the same way in every «при», «три».)"""
+    from handwriter.wordsynth import LostLetter, Unit
+
+    def under(a: np.ndarray, base: int) -> int:
+        return int((a[base + int(0.5 * XH):] > 0.25).sum())
+
+    ws, by = _sources(lib)
+    tried, lost = 0, []
+    for s in ws.sources:
+        for k1 in range(1, s.n):
+            b = s.bounds[k1]
+            if b is None or b.kind != "join" or b.open or k1 in s.tied:
+                continue
+            for k0 in (k1 - 1, k1 - 2):
+                if k0 < 0 or any(k in s.bad for k in range(k0, k1)) or any(k in s.tied for k in range(k0 + 1, k1)):
+                    continue
+                piece = s.piece(k0, k1)
+                deep = under(piece, int(s.base_at(0.5 * (s.edges[k0] + s.edges[k1]))))
+                if deep < 150:
+                    continue  # (nothing under the line worth the name)
+                try:
+                    g = ws.assemble([Unit(s, k0, k1)], set())
+                except LostLetter:
+                    continue  # (such a piece is not written at all)
+                tried += 1
+                left = under(np.asarray(g.a, np.float32), int(g.oy))
+                if left < 0.6 * deep:
+                    lost.append(("".join(s.chars[k0:k1]), s.text, s.g.origin, deep, left))
+    assert tried > 150, tried
+    assert not lost, lost
+
+
 def test_every_б_has_its_flag(lib):
     """The flag of a «б» is the letter's, also where a hairline of paper breaks the stem under it
     («область» with a «б» without its hat, from «обмеженої» - the user)."""

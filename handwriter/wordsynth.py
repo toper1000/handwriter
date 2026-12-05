@@ -1861,7 +1861,13 @@ class WordSynth:
         """A word ends with its last letter: a bit of ink that stands apart low behind it - what the
         cut left of the stroke that began the next letter of the written word - is read as a full
         stop or a comma («перевищує.» with the start of the «м» of «Інтегруємо» behind the «є»:
-        the user saw a sentence end there).  It goes, whatever rule should have taken it."""
+        the user saw a sentence end there).  It goes, whatever rule should have taken it.
+
+        A full stop stands at the line.  What reaches deep under it is no mark but the loop of a
+        «у», «д», «з» (``DEEP``, the depth ``_specks`` counts a mark down to): where the stroke of
+        such a letter is pale at the crossing of its loop, the loop is a piece of firm ink of its
+        own, low behind the letter - and went as a speck, with it the letter («порядку»)."""
+        DEEP = 0.45 * XH
         k = u.k1 - 1
         base = float(s.base_at(0.5 * (s.edges[k] + s.edges[k + 1])))
         small = 0.2 * XH * XH
@@ -1874,7 +1880,7 @@ class WordSynth:
             x0, y0, w0, h0, area = (int(v) for v in stats[i])
             if edge is None or i in big or area >= small:
                 continue
-            if cen[i][1] > base - 0.35 * XH and y0 > base - 0.6 * XH and x0 > edge - 3:
+            if cen[i][1] > base - 0.35 * XH and y0 > base - 0.6 * XH and x0 > edge - 3 and y0 + h0 < base + DEEP:
                 blob = cv2.dilate((cl == i).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
                 img[blob & ~np.isin(cl, big)] = 0.0
         if u.k1 >= len(s.chars) or entry_kind(s.chars[u.k1].lower()) != "hook":
@@ -1901,7 +1907,7 @@ class WordSynth:
             x0, y0, w0, h0, area = (int(v) for v in stats[i])
             if i in big or not 24 <= area < small:
                 continue
-            if cen[i][1] > base - 0.35 * XH and y0 > base - 0.6 * XH and x0 > edge - 3:
+            if cen[i][1] > base - 0.35 * XH and y0 > base - 0.6 * XH and x0 > edge - 3 and y0 + h0 < base + DEEP:
                 blob = cv2.dilate((cl == i).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
                 img[blob & ~near_body] = 0.0
 
@@ -2022,6 +2028,24 @@ class WordSynth:
         d_rest = cv2.distanceTransform((~rest).astype(np.uint8), cv2.DIST_L2, 3) if rest.any() \
             else np.full(img.shape, 1e6, np.float32)
         img[gone | ((d_gone <= 4.5) & (d_gone < d_rest) & ~rest)] = 0.0
+
+    def _mend(self, img: np.ndarray, before: np.ndarray) -> bool:
+        """The joining stroke at the right end of a piece has been cut off or shortened (``before``:
+        the piece as it was).  That must not take the letter apart.  Where the stroke that leaves
+        a «у», «д», «з» comes back up through the stroke that went down into the loop, the band
+        of its trace holds both, and with the stroke a bit of the stem went: the loop hung apart
+        under the letter - and was then taken for a speck behind the word («порядку» with the
+        «у» of «кулі»: "almost fully erased", the user).  What was taken is given back, column
+        by column from the letter outwards, until the piece is in as many parts as it was.
+        True if anything had to be given back."""
+        n0 = self._parts(before)
+        if self._parts(img) <= n0:
+            return False
+        for x in np.flatnonzero((before != img).any(0)):
+            img[:, x] = before[:, x]
+            if self._parts(img) <= n0:
+                break
+        return True
 
     @staticmethod
     def _cut_loop_stub(img: np.ndarray, s: Source, u: Unit) -> None:
@@ -2403,7 +2427,9 @@ class WordSynth:
                     # of its own to meet it and stands at its end: no longer than his usual join
                     # (median 0.37 x-heights; a long flat one read as a dash, «пере-мішування»)
                     xe = touch_x = float(min(rb.xb, rb.xa + 0.4 * XH, self._thin_end(rb)))
+                    whole = img.copy()
                     self._stroke(img, s, rb, lambda x: float(np.clip((xe - x) / 3.0, 0, 1)))
+                    self._mend(img, whole)
                     loose = self._loose_stroke(img, rb)
                     if loose is not None and rb.loose:
                         # The stroke hangs in the air: where it left its letter the pen hardly touched
@@ -2444,8 +2470,10 @@ class WordSynth:
                         # left its letter.  Kept up to the cut it ended in the knot the two letters
                         # make there - a ring behind the word, «тузи°».
                         xe = float(max(rb.xa, rb.cut - 0.3 * XH)) + 6.0
+                    whole = img.copy()
                     self._stroke(img, s, rb, lambda x: float(np.clip((xe - x) / 6.0, 0, 1)))
                     self._drop_remnants(img, "right", xe, rb)
+                    self._mend(img, whole)
                     if rb.loose:
                         # ... and a stroke that began in the air (the pen had left the letter and
                         # came down again for the next one) is no part of this letter at all

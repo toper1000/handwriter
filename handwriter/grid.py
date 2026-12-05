@@ -514,3 +514,64 @@ def draw_grid(rgb: np.ndarray, grid: Grid) -> np.ndarray:
         m = edge & ~sup
         out[m] = (out[m] * 0.6 + np.array(col) * 0.4).astype(np.uint8)
     return out
+
+
+def straighten(grid: Grid, side: str, u_edge: float, u_seen: float, v0: float, v1: float,
+               inside: float = 7.0, off: float = 0.12) -> bool:
+    """Beside a fold the squares of a page may not be seen: towards the back of a notebook the
+    paper rises into the fold and its last cells are bare and bright.  The grid there rests on
+    nothing: what the fit made of it had cells a third too wide on four of the author's blank
+    pages, and on one it had slipped by a printed line - a cell almost twice as wide between
+    cells too narrow.  Whatever is written there is drawn out and bent with the grid (a bar came
+    out as a wide S, a letter half as wide again).
+
+    So from where the squares end - or, further inside, from the first cell that is not as wide
+    as the cells of its row deeper in the page (``off``: by more than an eighth) - the u field is
+    continued STRAIGHT to the fold and past it: every cell as wide as the regular ones of its
+    row.  (The true cells there are a little narrower - the paper turns away - but nothing says
+    by how much; text does not stand on the vertical lines.)
+
+    ``side``: where the fold is ("left" | "right"); ``u_edge``: the edge of the page there,
+    ``u_seen``: where its squares end, ``v0`` .. ``v1``: its rows (all in cells of this grid).
+    The field is changed in place; True if anything was changed."""
+    Uc = grid.U.coarse().astype(np.float64)
+    Vc = grid.V.coarse()
+    ny, nx = Uc.shape
+    if side == "right":  # (the same from the other side: columns counted from the fold)
+        Uc, Vc = -Uc[:, ::-1], Vc[:, ::-1]
+        u_edge, u_seen = -u_edge, -u_seen
+    new = Uc.copy()
+    done = False
+    for j in range(ny):
+        u = Uc[j]
+        if not np.all(np.diff(u) > 0):
+            continue  # (a row of the desk, where the field is anything)
+        i0, i1 = int(np.searchsorted(u, u_edge + inside)), int(np.searchsorted(u, u_edge + inside + 6.0))
+        if i1 >= nx or i1 - i0 < 8:
+            continue
+        if not v0 - 1.0 <= float(Vc[j, i0]) <= v1 + 1.0:
+            continue
+        s_ref = (u[i1] - u[i0]) / (i1 - i0)  # cells per node where the page is regular
+        m = max(2, int(round(1.0 / s_ref)))  # nodes in a cell
+        # the last node from which the grid is to be believed: at the end of the squares ...
+        i_ok = int(np.searchsorted(u, u_seen + 0.5))
+        # ... or further inside, where a cell is first too wide or too narrow
+        for i in range(i0, max(i_ok - m, 0) - 1, -1):
+            if abs((u[i + m] - u[i]) / (m * s_ref) - 1.0) > off:
+                i_ok = max(i_ok, i + 1)
+                break
+        if i_ok <= 0 or i_ok >= i0:
+            continue
+        k = np.arange(i_ok)
+        new[j, :i_ok] = u[i_ok] - s_ref * (i_ok - k)
+        done = True
+    if not done:
+        return False
+    # (one row is continued from a column a little further in than the next: the correction is
+    # smoothed along the fold, so that no letter is sheared where two such rows meet)
+    from scipy.ndimage import gaussian_filter1d
+    corr = gaussian_filter1d((new - Uc).astype(np.float32), 3.0, axis=0, mode="nearest")
+    if side == "right":
+        corr = -corr[:, ::-1]
+    grid.U.resid = (grid.U.resid + corr).astype(np.float32) if grid.U.resid is not None else corr.astype(np.float32)
+    return True

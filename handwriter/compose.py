@@ -62,20 +62,26 @@ class Area:
 BIN = 0.25  # cells: resolution of the ink outline used to decide how close two lines may come
 DASH_OVER = 0.5  # cells: how far past the end of a line a dash may hang rather than begin the next line
 DIGIT_DEEP = 0.3  # cells: a tail of the line above that reaches further than this into a digit moves the line down
+BESIDE = 0.3  # cells: how far the top of a letter may reach into the foot of a block above it (``stands_beside``)
+UNDER = 0.4  # cells of paper between the line above and the top of a system that rises more than two cells over its own line
 
 
 def outline(box: Box) -> dict[str, dict[int, float]]:
     """Top and bottom of the ink of a box per column bin, in cells relative to the box origin
     (y grows downwards): for all ink ("top", "bot") and for ink of tall structures only
-    ("htop", "hbot"), and the tops of its digits ("dtop")."""
-    out: dict[str, dict[int, float]] = {"top": {}, "bot": {}, "htop": {}, "hbot": {}, "dtop": {}}
+    ("htop", "hbot"), the tops of its digits ("dtop"), and for the rows of a system or of a
+    table ("btop", "bbot")."""
+    out: dict[str, dict[int, float]] = {"top": {}, "bot": {}, "htop": {}, "hbot": {}, "dtop": {}, "btop": {}, "bbot": {}}
 
-    def put(b: int, t: float, bt: float, hard: bool) -> None:
+    def put(b: int, t: float, bt: float, hard: bool, block: bool) -> None:
         out["top"][b] = min(out["top"].get(b, 1e9), t)
         out["bot"][b] = max(out["bot"].get(b, -1e9), bt)
         if hard:
             out["htop"][b] = min(out["htop"].get(b, 1e9), t)
             out["hbot"][b] = max(out["hbot"].get(b, -1e9), bt)
+        if block:
+            out["btop"][b] = min(out["btop"].get(b, 1e9), t)
+            out["bbot"][b] = max(out["bbot"].get(b, -1e9), bt)
 
     for k in box.inks:
         g = k.g
@@ -100,10 +106,10 @@ def outline(box: Box) -> dict[str, dict[int, float]]:
                         b0 = int(np.floor((k.x + (c0 - g.ox) * sx) / C / BIN))
                         b1 = int(np.floor((k.x + (c0 + step - 1 - g.ox) * sx) / C / BIN))
                         for b in range(b0, b1 + 1):
-                            put(b, (k.y + (col.min() - g.oy) * sy) / C, (k.y + (col.max() - g.oy) * sy) / C, k.hard)
+                            put(b, (k.y + (col.min() - g.oy) * sy) / C, (k.y + (col.max() - g.oy) * sy) / C, k.hard, k.block)
                 continue
         for b in range(int(np.floor(k.x / C / BIN)), int(np.floor((k.x + width) / C / BIN)) + 1):
-            put(b, (k.y - asc) / C, (k.y + desc) / C, k.hard)
+            put(b, (k.y - asc) / C, (k.y + desc) / C, k.hard, k.block)
             if g.label.isdigit():
                 out["dtop"][b] = min(out["dtop"].get(b, 1e9), (k.y - asc) / C)
     return out
@@ -157,6 +163,38 @@ def lines_clash(prev: dict, new: dict, shift: int, step: float, d_off: float = 0
         if s + t < min(pb, 0.25) - 0.12:  # reaching up into the bodies of the letters above
             body += 1
     return body >= 3
+
+
+def stands_beside(prev: dict, new: dict, step: float, d_off: float = 0.0) -> bool:
+    """Would a line written ``step`` cells below the previous one stand BESIDE a block of that
+    line - the rows of a system, of a table - or rise beside that line with a block of its own?
+
+    ``lines_clash`` looks column by column: letters of two lines may interleave, and a formula
+    may reach up beside the end of a short line.  The rows of a system or of a table are one
+    thing, though, and nothing is written next to them: a short line whose columns happened to
+    be free - a heading in the middle of the page - stood beside the last rows of a system
+    («№5» next to the brace of F(x)).  A line under a block begins under it; a block under a
+    line begins under the line itself and its tall ink, whatever its columns.
+
+    How much paper lies between the two is left to ``lines_clash``: here the top of a tall
+    letter may reach ``BESIDE`` into the foot of the block (the ends of a table's rules, the
+    foot of a brace) - asking for clear paper under the lowest point of a block in every column
+    cost a whole row under every table.
+
+    A system rises over its own line by half its height: its first row is a line of writing
+    under the line above and keeps ``UNDER`` of paper under that line's baseline (the column
+    test asks for a fifth of a cell under the ink above, as for a numerator - «№3» sat on the
+    first row of the system of its problem).  A table hangs from its first row, which stands
+    two rows under the line above like any line: nothing more is asked of it."""
+    s = step + d_off
+    if prev["bbot"] and s + min(new["top"].values(), default=0.0) < max(prev["bbot"].values()) - BESIDE:
+        return True
+    if new["btop"]:
+        high = min(new["btop"].values())
+        floor = max(max(prev["hbot"].values(), default=0.0), 0.0)
+        if s + high < floor + (UNDER if high < -2.0 else 0.0):
+            return True
+    return False
 
 
 class Composer:
@@ -509,13 +547,37 @@ class Composer:
                     # the same paragraph and keeps its rhythm - moved down a row it left a gap
                     # inside the answer; a tail that touches a sign there is how he writes)
                     strict = kind == "formula"
-                    while step < min_step + 5 and lines_clash(pshape, shape, shift, step + skipped, off - poff,
-                                                              slope, pslope, strict):
+                    # ... as far down as it takes.  (Five rows were the most a line was ever moved:
+                    # enough between lines of writing, not under a table of four rows or between
+                    # a brace over seven lines and its neighbours - they were written into each
+                    # other.  The tallest thing above and the tallest below say how far to look.)
+                    reach = max(pshape["bot"].values(), default=0.0) - min(shape["top"].values(), default=0.0)
+                    most = max(min_step + 5, int(np.ceil(reach)) + 3)
+                    while step < most and (lines_clash(pshape, shape, shift, step + skipped, off - poff,
+                                                       slope, pslope, strict)
+                                           or stands_beside(pshape, shape, step + skipped, off - poff)):
                         step += inc
                 line = float(np.ceil(base + step - 1e-6))  # (always a printed line)
-            if line + min(desc, 1.0) > area.last_base + 0.9:
+            # (the tail of a letter may hang under the last line of a page; a structure - the rows
+            # of a table, of a system - has to be on the paper with all it has)
+            deep = desc if desc > 2.0 and shape["hbot"] else min(desc, 1.0)
+            if line + deep > area.last_base + 0.9 and not (fresh and deep > 1.0):
+                # A heading is not left alone at the foot of a page: if the line under it has to
+                # begin the next page, the heading goes over with it.  (The test made before a
+                # heading is placed - room for itself and one line - does not know that line: one
+                # with a tail needs a row more, a system many; «№6» stood on the last lines of a
+                # page and its problem began overleaf.)  Not if nothing else is on the page.
+                above = pages[-1].lines
+                n_head = 0
+                while kind != "heading" and n_head < len(above) and above[-1 - n_head].kind == "heading":
+                    n_head += 1
+                lone = above[len(above) - n_head:] if 0 < n_head < len(above) and page_i + 1 < len(areas) else []
+                if lone:
+                    del above[len(above) - n_head:]
                 if not new_page():
                     return False
+                for hd in lone:
+                    place(hd.box, "heading", hd.src_line, centre=True, prose=True)
                 if rebreak:
                     return None
                 return place(box, kind, src_line, indent, centre, min_step, prose)
@@ -713,15 +775,34 @@ class Composer:
             xs.append(xs[-1] + w)
         total_w = xs[-1]
         nrow = len(cells)
+        # Where the rows stand, and the rule between two of them.  Rows of words and numbers: two
+        # cells apart, the rule 0.62 cell under the upper one.  A row with a fraction (anything
+        # tall) needs more: the rule goes under all the upper row has, the lower row under the
+        # rule with all IT has - in whole cells.  (Fractions in rows two cells apart were written
+        # through the rules and into each other.)
+        high = [max((cb.asc for cb in row), default=0.0) for row in cells]
+        low = [max((cb.desc for cb in row), default=0.0) for row in cells]
+        tall_row = [any(cb.tall for cb in row) for row in cells]
+        ys = [0.0]
+        rule_at = [0.0]
+        for i in range(1, nrow):
+            if tall_row[i - 1] or tall_row[i]:
+                air = 0.22 * C  # between the rule and the ink above and below it
+                step = max(pitch, float(np.ceil((low[i - 1] + high[i] + 2 * air) / C)) * C)
+                rule_at.append(ys[-1] + low[i - 1] + 0.5 * (step - low[i - 1] - high[i]))
+            else:
+                step = pitch
+                rule_at.append(ys[-1] + 0.62 * C)
+            ys.append(ys[-1] + step)
         for i, row in enumerate(cells):
             for j, cb in enumerate(row):
                 slack = colw[j] - 2 * pad - cb.w
-                out.add(cb, xs[j] + pad + slack * float(self.rng.uniform(0.25, 0.6)), i * pitch)
-        top = -1.42 * C
-        bottom = (nrow - 1) * pitch + 0.55 * C
+                out.add(cb, xs[j] + pad + slack * float(self.rng.uniform(0.25, 0.6)), ys[i])
+        top = -max(1.42 * C, high[0] + 0.2 * C) if tall_row[0] else -1.42 * C
+        bottom = ys[-1] + (max(0.55 * C, low[-1] + 0.2 * C) if tall_row[-1] else 0.55 * C)
         # horizontal rules between rows
         for i in range(1, nrow):
-            y = (i - 1) * pitch + 0.62 * C + float(self.rng.normal(0, 0.05)) * C
+            y = rule_at[i] + float(self.rng.normal(0, 0.05)) * C
             bar = bar_glyph(hand, total_w + float(self.rng.uniform(0.1, 0.5)) * C, 0)
             out.add(glyph_box(bar, "tablerule"), -float(self.rng.uniform(0.05, 0.3)) * C, y - (bar.desc - bar.asc) / 2.0)
         # vertical rules between columns: a long stroke turned upright
@@ -735,6 +816,7 @@ class Composer:
         hand.note("synthesized", "table rules (drawn with the writer's fraction-bar strokes)")
         for k in out.inks:
             k.hard = True
+            k.block = True  # (nothing is written beside the rows of a table)
         out.w = total_w
         out.asc = max(out.asc, -top)
         out.desc = max(out.desc, bottom)
