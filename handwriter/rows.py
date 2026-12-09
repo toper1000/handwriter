@@ -62,7 +62,70 @@ def find_rows(body: np.ndarray, ppc: int, min_pitch: float = 1.4) -> list[Row]:
                 b = float(np.clip(np.median(sl), -0.04, 0.04))
             a = float(np.median(ys - b * xs))
         rows.append(Row(a, b, float(sm[p])))
-    return rows
+    above = _line_above(body, rows, ppc)
+    return ([above] if above is not None else []) + rows
+
+
+def _line_above(body: np.ndarray, rows: list[Row], ppc: int) -> Row | None:
+    """A short line that stands directly on the first row and has no peak of its own in the ink
+    profile: the page code over a first row of tall letters.
+
+    The code is written two printed lines above the first row.  In a hand whose capitals are
+    nearly two cells tall nothing is left between the two - a tenth of a cell of paper between
+    the feet of «W2» and the heads of «А Б В» - and two symbols weigh nothing against a row:
+    code and row were ONE row, every row of the page had the number of the row above it, and
+    the last row of the template was looked for in vain.  The profile cannot see that band of
+    paper; the pieces of ink can.
+
+    Among the large pieces at the height of the first row, a few may END a cell and more above
+    where all the others end: they stand on a line of their own, one printed line or two higher.
+    They are a row if they are a short group (a code, not the upper limits of a row of sums),
+    the rest is a row of writing (wide), and each of them ends above where the pieces under it
+    begin.  (The pieces are compared with each other, not with the line of the first row: in a
+    row of capitals that line lies on their top bars and leans with them.)"""
+    if not rows:
+        return None
+    first = rows[0]
+    h, w = body.shape
+    y_end = int(min(h, max(first.y(0), first.y(w - 1)) + 2.0 * ppc))
+    if y_end < int(0.6 * ppc):
+        return None
+    n, _, stats, _ = cv2.connectedComponentsWithStats(body[:y_end].astype(np.uint8), connectivity=8)
+    pieces = []  # (x0, x1, head, foot) of the large pieces that begin in or above the first row
+    for i in range(1, n):
+        x, y, bw, bh, area = (int(v) for v in stats[i])
+        if bh < 0.6 * ppc or area < 0.03 * ppc * ppc:
+            continue  # (dots, accents, commas, specks)
+        if bw < 0.2 * ppc and (x <= 2 or x + bw >= w - 2):
+            continue  # (what is left of the fold, the edge of the sheet)
+        if y < float(first.y(x + bw / 2.0)) + 0.2 * ppc:  # (else it belongs to the row below)
+            pieces.append((x, x + bw, y, y + bh))
+    if len(pieces) < 4:
+        return None
+    pieces.sort(key=lambda p: p[3])
+    gaps = [pieces[i + 1][3] - pieces[i][3] for i in range(len(pieces) - 1)]
+    k = int(np.argmax(gaps))
+    if gaps[k] < 1.0 * ppc:
+        return None  # (all of them stand on one line)
+    over, under = pieces[:k + 1], pieces[k + 1:]
+    if len(over) > 6 or max(p[1] for p in over) - min(p[0] for p in over) > 6.0 * ppc:
+        return None
+    if max(p[1] for p in under) - min(p[0] for p in under) < 8.0 * ppc:
+        return None  # (what is under them is no row of writing)
+    reach = 0.3 * ppc
+    for x0, x1, _, foot in over:
+        if any(u0 < x1 + reach and u1 > x0 - reach and head <= foot for u0, u1, head, _ in under):
+            return None  # (it reaches down between the letters of the row: it is part of the row)
+    # how the page leans: from the feet of the row under them (the middle one of the slopes
+    # between pieces well apart; tails and tall letters do not move it)
+    xs = np.array([0.5 * (p[0] + p[1]) for p in under])
+    fs = np.array([float(p[3]) for p in under])
+    sl = [(fs[j] - fs[i]) / (xs[j] - xs[i]) for i in range(len(xs)) for j in range(len(xs)) if xs[j] - xs[i] >= 4.0 * ppc]
+    lean = float(np.clip(np.median(sl), -0.04, 0.04)) if sl else 0.0
+    # the line of the new row: its feet are where the seam under it begins (``seam_between``:
+    # 0.42 cell under the line of the upper row)
+    low = max(over, key=lambda p: p[3] - lean * 0.5 * (p[0] + p[1]))
+    return Row(low[3] - 0.42 * ppc - lean * 0.5 * (low[0] + low[1]), lean, float(sum(p[1] - p[0] for p in over)))
 
 
 def seam_between(amount: np.ndarray, upper: Row, lower: Row, ppc: int) -> tuple[np.ndarray, np.ndarray, float]:

@@ -213,3 +213,85 @@ def test_a_tall_brace_at_the_start_of_a_row_is_not_the_fold():
     fold[300:340, 60:100] = True
     out = clear_fold(fold, PPC)
     assert not out[40:h - 40, 180:186].any() and not out[300:340, 60:100].any()
+
+
+def code_page(gap: float = 0.1, tall: float = 1.7, code_at: int = 2 * PPC):
+    """A page code of two symbols and under it three rows of ten tall 'capitals', two cells
+    apart.  ``gap``: cells of paper between the feet of the code and the heads of the first row
+    (a hand with capitals 1.7 cells tall leaves a tenth of a cell)."""
+    h, w = 12 * PPC, 14 * PPC
+    body = np.zeros((h, w), bool)
+    head = int(tall * PPC)
+    base1 = code_at + int(gap * PPC) + head
+    for r in range(3):
+        base = base1 + r * 2 * PPC
+        for k in range(10):
+            x = PPC + int(k * 1.2 * PPC)
+            body[base - head:base, x:x + 70] = True
+            body[base - head:base - head + 14, x - 10:x + 90] = True  # the top bar of a capital: the densest of it
+    body[code_at - int(1.3 * PPC):code_at, int(1.1 * PPC):int(1.1 * PPC) + 110] = True  # the code: «W» ...
+    body[code_at - int(1.0 * PPC):code_at, int(2.3 * PPC):int(2.3 * PPC) + 90] = True  # ... and «2»
+    return body, code_at, base1
+
+
+def test_a_page_code_that_stands_on_the_heads_of_the_first_row_is_a_row_of_its_own():
+    """The code is written two printed lines above the first row.  Under capitals nearly two
+    cells tall a tenth of a cell of paper is left between them, and two symbols make no peak
+    in the ink profile beside a row: code and row were one row, every row of the page had the
+    number of the row above it (a stranger's page W2 could not be analysed at all)."""
+    import handwriter.rows as R
+    body, code_at, base1 = code_page()
+    amount = body.astype(np.float32) * 1.5
+    keep = R._line_above
+    R._line_above = lambda *a, **k: None
+    try:
+        assert len(find_rows(body, PPC)) == 3  # (the peaks alone: the code is swallowed)
+    finally:
+        R._line_above = keep
+    rows = find_rows(body, PPC)
+    assert len(rows) == 4
+    cut, rows, seams, band, crossed = split_rows(body, amount, PPC)
+    assert band[code_at - 20, int(1.1 * PPC) + 50] == 0 and band[code_at - 20, int(2.3 * PPC) + 40] == 0  # the code
+    for k in range(10):  # every capital of the first row is whole and in row 1: head, middle and foot
+        x = PPC + int(k * 1.2 * PPC) + 35
+        assert band[base1 - int(1.7 * PPC) + 3, x] == 1 and band[base1 - PPC, x] == 1 and band[base1 - 5, x] == 1
+    assert not crossed.any()  # (the seam between code and row found the paper between them)
+    assert band[base1 + 2 * PPC - 10, PPC + 35] == 2 and band[base1 + 4 * PPC - 10, PPC + 35] == 3
+
+
+def test_what_stands_over_a_row_is_no_line_of_its_own_unless_it_stands_clear_of_it():
+    """The same pieces are left to their row when they are no line above it: with paper enough
+    for the profile to see them (they are a row already), when they reach down between the
+    letters of the row, when they are spread over the whole row (the upper limits of sums),
+    when there is no row of writing under them."""
+    from handwriter.rows import _line_above
+    import handwriter.rows as R
+
+    def peaks(body):
+        keep = R._line_above
+        R._line_above = lambda *a, **k: None
+        try:
+            return find_rows(body, PPC)
+        finally:
+            R._line_above = keep
+
+    # a code with a cell of paper under it is found as it always was - and nothing is added
+    body, _, _ = code_page(gap=1.0)
+    assert len(peaks(body)) == 4 and len(find_rows(body, PPC)) == 4
+    # the code reaches down beside the first capital: no paper between them
+    body, code_at, base1 = code_page()
+    body[code_at:code_at + int(0.5 * PPC), int(1.1 * PPC) + 80:int(1.1 * PPC) + 110] = True
+    assert _line_above(body, peaks(body), PPC) is None
+    # pieces like the code, but over the whole width of the row
+    body, code_at, base1 = code_page()
+    for k in range(2, 10):
+        x = PPC + int(k * 1.2 * PPC)
+        body[code_at - PPC:code_at, x:x + 80] = True
+    assert _line_above(body, peaks(body), PPC) is None
+    # nothing wide under them: a heading of two symbols over three more
+    body = np.zeros((8 * PPC, 14 * PPC), bool)
+    for x in (PPC, 2 * PPC):
+        body[PPC:2 * PPC, x:x + 80] = True
+    for x in (PPC, 2 * PPC, 3 * PPC):
+        body[int(2.1 * PPC):int(3.8 * PPC), x:x + 80] = True
+    assert _line_above(body, peaks(body), PPC) is None

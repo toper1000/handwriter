@@ -238,6 +238,16 @@ def propose(page: str, force: bool = False) -> list[str] | None:
     prep = prepare(page)
     hints = read_hints(page)
     unit = UNIT
+    # Rows of the template that were not found on the photo (two rows taken for one, a row not
+    # written, the foot of the page not in the picture): said in words - the rows that are there
+    # are dealt out all the same, and the page can be put right in the window.  (Asking for a row
+    # that is not there ended the analysis with "list index out of range".)
+    found = len(prep.lines) - 1  # (row 0 is the page code)
+    absent = [k for k in sorted(hints) if not 0 <= k < len(prep.lines)]
+    missing = ([f"{found} rows of writing were found on the photo under the page code, the template has {max(hints)}: "
+                f"rows from the first place where they differ are taken for the row before or after them - "
+                f"look at the rows from the top and say what each of them holds"] if absent else [])
+    hints = {k: v for k, v in hints.items() if k not in absent}
     rows = {k: row_blobs(prep, k) for k in sorted(hints)}
     # where the rows start: what lies clearly to the left of that is the fold, not writing
     starts = [min(b.l for b in bl if b.area >= 600 and not b.fold) for bl in rows.values()
@@ -280,6 +290,7 @@ def propose(page: str, force: bool = False) -> list[str] | None:
             lines.append(f"L{k}: " + " ".join(parts))
         if ratios and attempt == 0:
             unit = UNIT * float(np.median(ratios))
+    notes = missing + notes
     head = [f"# {page}: proposed by tools/template_align.py from harvest/hints/{page}.txt, then checked and corrected by hand",
             f"# (letter unit {unit:.2f} cells)"]
     text = "\n".join(head + lines + (["J: " + " ".join(map(str, sorted(junk)))] if junk else [])) + "\n"

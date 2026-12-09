@@ -122,6 +122,41 @@ def test_rows_corrected_by_hand_survive_a_new_analysis(place):
     assert making.said(place, "A1") == {1: "~"}
 
 
+def test_rows_of_the_template_that_are_not_on_the_photo_are_said_in_words(place):
+    """A page of words on which fewer rows are found than the template has - two rows taken for
+    one, a row not written, the foot of the page not in the picture - is analysed all the same:
+    the rows that are there are dealt out, and the page says in words what is the matter.
+    (Asking for the missing row ended the analysis with "IndexError: list index out of range".)"""
+    import inkpage
+    inkpage.make(place)  # the page W2 with its code and two rows; the template has eighteen
+    rep = making.analyse(place, "W2")
+    assert [r.line for r in rep.rows] == [1, 2]
+    assert len(rep.notes) == 1 and rep.notes[0].startswith("2 rows of writing were found on the photo")
+    assert "the template has 18" in rep.notes[0]
+    assert not rep.ok
+    again = making.report(place, "W2")  # (and it stays said when the page is looked at again)
+    assert again.notes == rep.notes
+
+
+def test_a_page_that_was_never_analysed_to_the_end_is_divided_anew(place, monkeypatch):
+    """A page whose analysis failed keeps its prepared rows and pieces in the cache.  When it is
+    analysed again they are made anew from the ink that was read - else a page that failed once
+    kept its wrong rows whatever was mended in the program.  A page that HAS an alignment is
+    not touched: the numbers of its pieces stand in that file."""
+    import inkpage
+    from handwriter import harvest
+    inkpage.make(place)
+    calls = []
+    real = harvest.prepare_again
+    monkeypatch.setattr(harvest, "prepare_again", lambda name: (calls.append(name), real(name))[1])
+    making.analyse(place, "W2")
+    assert calls == []  # (analysed before: the prepared page is the one its alignment speaks of)
+    (place.harvest / "W2.txt").unlink()  # as after an analysis that failed
+    making.analyse(place, "W2")
+    assert calls == ["W2"]
+    assert (place.harvest / "W2.txt").exists()
+
+
 def test_a_click_on_a_rendered_page_finds_the_glyph_and_where_it_comes_from():
     def glyph(label, w, h, **kw):
         base = dict(label=label, a=np.ones((h, w), np.float32), ox=0, oy=h - 10, text="", origin="", source="template", meta={})

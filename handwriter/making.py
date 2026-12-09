@@ -372,11 +372,18 @@ def analyse(place: Place, page: str, log: Callable[[str], None] = lambda s: None
 
     tpage = template_page(page)
     with working_on(place):
-        from .harvest import prepare
+        from .harvest import prepare, prepare_again
         if page not in photos(place):
             raise FileNotFoundError(f"{page}: no photo yet")
         log(f"{page}: reading the photo (grid, ink, rows) ...")
-        prep = prepare(page)
+        if (place.cache / f"{page}.prep.npz").exists() and not (place.harvest / f"{page}.txt").exists():
+            # The page was prepared but never analysed to the end (the analysis failed, or the
+            # program has learned to divide a page better since): its rows and pieces are made
+            # anew from the ink that was read - nothing refers to their numbers yet.  (A page
+            # that failed once kept its wrong rows for good otherwise, whatever was mended.)
+            prep = prepare_again(page)
+        else:
+            prep = prepare(page)
         user = said(place, page)
         quiet = io.StringIO()
         if tpage.part == "words":
