@@ -1,6 +1,8 @@
 """The analysis of a photo of an empty page (``handwriter.page``), on pages drawn here."""
 from __future__ import annotations
 
+import functools
+
 import cv2
 import numpy as np
 
@@ -39,13 +41,20 @@ def drawn_page(faded: float = 0.0, seed: int = 1) -> tuple[np.ndarray, float]:
     return np.clip(img, 0, 255).astype(np.float32) / 255.0, (margin + 1 - x_fold) / CELL
 
 
+@functools.lru_cache(maxsize=None)
+def analysed(faded: float):
+    """A drawn page analysed, and the cells drawn between its fold and its margin line - once for
+    all tests that look at that page (the analysis of a photo takes twenty seconds)."""
+    photo, cells = drawn_page(faded)
+    return analyze_page(photo, with_ink=False), cells
+
+
 def test_a_page_begins_at_its_fold_also_where_the_squares_fade_before_it():
     """Towards the back of a notebook the squares of a right-hand page fade a cell and a half
     before the fold.  The end of the squares was taken for the edge of the page, and writing began
     three cells from the fold instead of one."""
     for faded in (0.0, 1.6):
-        photo, cells = drawn_page(faded)
-        g = analyze_page(photo, with_ink=False)
+        g, cells = analysed(faded)
         assert g.fold == "left" and g.margin_u is not None
         found = g.margin_u - g.left
         assert abs(found - cells) < 0.15, f"squares faded {faded} cells before the fold: {found:.2f} cells from the fold to the margin line, drawn {cells:.2f}"
@@ -59,8 +68,7 @@ def test_where_the_squares_fade_before_the_fold_the_cells_are_as_wide_as_the_oth
     out as a wide S (the user: "the «/» looks a bit strange").  The grid is continued straight
     from where the squares end."""
     for faded in (1.6, 2.5):
-        photo, _ = drawn_page(faded)
-        g = analyze_page(photo, with_ink=False)
+        g, _ = analysed(faded)
         widest, narrowest = 0.0, 9.0
         for v in np.arange(g.top + 2.0, g.bottom - 2.0, 3.0):
             u = np.arange(g.left, g.left + 6.01, 0.5)

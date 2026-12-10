@@ -430,7 +430,10 @@ python -m tools.holdout W1 input/solutions/w1-text.txt --blank blank-2       wri
 ## Tests
 
 ```
-python -m pytest tests -q
+python -m tools.quicktest                       the tests that what you changed can reach (since the last commit)
+python -m tools.quicktest --since origin/main   ... and what was committed since then
+python -m tools.quicktest --all                 every test, the test files side by side
+python -m pytest tests -q                       every test, one after the other
 ```
 
 Parser, block format, layout logic, the template manifest, the separation of rows on a template
@@ -438,6 +441,10 @@ page, libraries as folders, making and correcting a library, the window, and eve
 `FORMAT.md` and `CONVERTER_PROMPT.md`. The tests that look at real handwriting (letter cuts, word
 assembly, examples checked against a library) were written against the author's own library and
 are skipped when it is not there - on a fresh clone about a quarter of the tests are skipped.
+
+`tools.quicktest` reads from the imports which test files reach a changed module (a change of
+the window does not ask for the tests of the word assembly) and runs them at the same time,
+each in a process of its own; `--list` only says which.
 
 ## Layout of the project
 

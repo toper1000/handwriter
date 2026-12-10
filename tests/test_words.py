@@ -71,6 +71,44 @@ def lib():
     return Library.load(reflib.folder())
 
 
+_MADE: dict = {}  # id of a library -> (the library, the WordSynth made of it, every array of its sources as first seen)
+
+
+def synth(lib, seed: int, own: bool = False):
+    """What ``WordSynth(lib, np.random.default_rng(seed))`` gives - without making it anew.
+
+    Making one takes a quarter of a minute (the sources of all written words), and each source
+    then works out, the first time it is asked, where its letters begin and end: a minute for
+    all of them.  Twenty tests each paid that minute.  The sources depend on the library alone,
+    so they are made once; a test gets a copy that shares them and has its own random generator
+    and nothing written yet (what ``__init__`` sets for a new one).
+
+    ``own``: a WordSynth made for this test alone - for a test that DAMAGES a source to see what
+    the assembly makes of it (the ink of a letter taken away).  The shared sources must stay as
+    the library gives them: every test after such a one would see the damage."""
+    import copy
+
+    from handwriter.wordsynth import WordSynth
+    if own:
+        return WordSynth(lib, np.random.default_rng(seed))
+    if id(lib) not in _MADE:
+        _MADE[id(lib)] = (lib, WordSynth(lib, np.random.default_rng(0)), {})
+    _, shared, seen = _MADE[id(lib)]
+    # (the tests before this one have left the shared sources as they were?  Every array of every
+    # source is weighed when it is first seen and again each time a copy is handed out)
+    for s in shared.sources:
+        for name, v in vars(s).items():
+            if isinstance(v, np.ndarray):
+                mark = (v.shape, float(v.sum(dtype=np.float64)))
+                if seen.setdefault((s.index, name), mark) != mark:
+                    raise AssertionError(f"a test before this one changed «{s.text}» {s.g.origin}: its {name} is no longer what it was "
+                                         f"- a test that damages a source asks for synth(lib, seed, own=True)")
+    ws = copy.copy(shared)
+    ws.rng = np.random.default_rng(seed)
+    ws._apos, ws._over_cache, ws.used, ws.banned, ws.made, ws.debug = None, {}, {}, set(), [], None
+    return ws
+
+
 def test_every_word_is_cut_between_all_its_letters(lib):
     cut = total = 0
     for gs in lib.words.values():
@@ -93,7 +131,7 @@ def test_any_ukrainian_word_can_be_assembled_and_seeds_repeat(lib):
     words = "кіт зошит ручку розв'язок п'ять Тільки-но щойно їжак ґанок фігуру".split()
     first = {}
     for run in range(2):
-        ws = WordSynth(lib, np.random.default_rng(5))
+        ws = synth(lib, 5)
         if len(ws.sources) < 100:
             pytest.skip("the word pages of the template are not in the library")
         for w in words:
@@ -117,7 +155,7 @@ def test_no_letter_is_lost_between_its_neighbours(lib):
     boundary has wandered away from the cut that was reviewed.  (A boundary once ran through a
     whole «л» after a «у»: the «л» owned a sliver of ink and «лапи» was written as «апи».)"""
     from handwriter.wordsynth import WordSynth
-    ws = WordSynth(lib, np.random.default_rng(0))
+    ws = synth(lib, 0)
     if len(ws.sources) < 100:
         pytest.skip("the word pages of the template are not in the library")
     starved, strayed = [], []
@@ -135,7 +173,7 @@ def test_no_letter_is_lost_between_its_neighbours(lib):
 def test_a_piece_without_ink_is_never_written(lib):
     """If a letter has no ink after all, the word is assembled another way instead of being written without it."""
     from handwriter.wordsynth import LostLetter, Unit, WordSynth
-    ws = WordSynth(lib, np.random.default_rng(1))
+    ws = synth(lib, 1, own=True)  # (a source is damaged here)
     if len(ws.sources) < 100:
         pytest.skip("the word pages of the template are not in the library")
     s = next(s for s in ws.sources if s.n >= 4)
@@ -155,7 +193,7 @@ def test_ink_under_the_line_stays_with_its_letter(lib):
     import cv2
 
     from handwriter.wordsynth import WordSynth
-    ws = WordSynth(lib, np.random.default_rng(0))
+    ws = synth(lib, 0)
     if len(ws.sources) < 100:
         pytest.skip("the word pages of the template are not in the library")
     wrong = []
@@ -214,7 +252,7 @@ def test_an_apostrophe_is_never_left_out(lib):
     from handwriter.wordsynth import WordSynth
     words = "дев'ять п'ять м'ячів розв'язок пам'ять об'єм з'явиться ім'я здоров'я в'язати сім'ї".split()
     for seed in range(4):
-        ws = WordSynth(lib, np.random.default_rng(seed))
+        ws = synth(lib, seed)
         if len(ws.sources) < 100:
             pytest.skip("the word pages of the template are not in the library")
         for w in words:
@@ -242,9 +280,8 @@ def test_an_apostrophe_is_never_left_out(lib):
             assert alone, (w, seed, g.meta["units"], stats[1:].tolist())
 
 
-def _sources(lib):
-    from handwriter.wordsynth import WordSynth
-    ws = WordSynth(lib, np.random.default_rng(0))
+def _sources(lib, own: bool = False):
+    ws = synth(lib, 0, own=own)
     if len(ws.sources) < 100:
         pytest.skip("the word pages of the template are not in the library")
     return ws, {s.g.origin: s for s in ws.sources}
@@ -333,7 +370,7 @@ def test_no_letter_is_mutilated_when_a_word_is_assembled(lib):
     """Whatever tidies the ends of a piece, every letter keeps most of the ink it owns in its word; a
     piece in which one does not is not written (a rule once ate the «м» at the end of «Протягом»)."""
     from handwriter.wordsynth import LostLetter, Unit
-    ws, by = _sources(lib)
+    ws, by = _sources(lib, own=True)  # (a source is damaged further down, and mended)
     words = ("Протягом ніж слово число третього шести очок раз написане залік підкидають карточку "
              "перемішування розкидала буквар читати випаде Складальник ретельного кратне просте").split()
     for w in words:
