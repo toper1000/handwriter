@@ -180,6 +180,38 @@ def deform_text(strength) -> str:
     return f"{v:.2f} - {word}"
 
 
+SCREEN_EDGE = 64  # pixels of the screen's height that are not a window's: the task bar, the title bar of the window
+PREVIEW_LEAST = 80  # pixels: how low the preview of a page photo may become before the tab scrolls
+SPLIT_LEFT = 47  # pixels: the divider between the text and the pages stands so far left of the middle of the window ...
+SPLIT_LEAST = 300  # ... and leaves the text at least this much
+
+
+def fit_geometry(geometry: str, screen_w: int, screen_h: int) -> str:
+    """A window geometry ("1500x900" or "1500x900+40+20") for this screen: as it is if the window
+    fits the screen, else no wider and no taller than what the screen leaves a window, at the
+    corner of the screen.
+
+    The screen a program is given can be much smaller than the monitor: with a display scale of
+    150 % Windows magnifies a program that does not scale itself and gives it a screen of
+    1280 x 720 for one of 1920 x 1080 (a laptop of 1366 x 768 at 125 %: 1093 x 614).  A window
+    opened at 1500 x 900 there had its foot - the button "Render" - below the screen."""
+    import re
+    m = re.fullmatch(r"\s*(\d+)x(\d+)((?:[+-]-?\d+){2})?\s*", geometry or "")
+    if not m:
+        return geometry
+    w, h = int(m.group(1)), int(m.group(2))
+    room_w, room_h = max(200, screen_w), max(200, screen_h - SCREEN_EDGE)
+    if w <= room_w and h <= room_h:
+        return geometry.strip()  # (it fits: exactly as it was left, its place too)
+    return f"{min(w, room_w)}x{min(h, room_h)}+0+0"
+
+
+def least_size(width: int, height: int, screen_w: int, screen_h: int) -> tuple[int, int]:
+    """The smallest size a window lets itself be given - never more than the screen has room
+    for (a window that cannot be made as small as the screen keeps its foot outside it)."""
+    return min(width, max(200, screen_w)), min(height, max(200, screen_h - SCREEN_EDGE))
+
+
 def parse_seed(text: str) -> int | None:
     """'' -> None (a different page every time); otherwise a whole number."""
     text = text.strip()
@@ -412,6 +444,142 @@ def create():
             if not fine:  # the fine picture, once the mouse rests
                 self._rest_later()
 
+    class Scrolled(ttk.Frame):
+        """A column of controls (``.body``) that is as tall as the place it has while it fits
+        there, and scrolls when it does not: a bar appears at its right, the wheel moves it, and
+        a control that gets the keyboard is brought into view.
+
+        A window is only as tall as its screen, and the screen a program is given may be 720
+        pixels high or less (see ``fit_geometry``).  What is packed one under the other and
+        does not fit is simply not there: the last rows of the settings and the button "Render"
+        were below the edge of the window, and no way led to them."""
+
+        WHEEL = {"TFrame", "TLabel", "TCheckbutton", "TButton", "TEntry", "Frame", "Label", "Canvas"}  # (not what uses the wheel itself)
+
+        def __init__(self, master, **kw):
+            super().__init__(master, **kw)
+            self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, height=1,
+                                    background=ttk.Style(self).lookup("TFrame", "background") or self.winfo_toplevel().cget("background"))
+            self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+            self.canvas.configure(yscrollcommand=self.bar.set)
+            self.canvas.pack(side="left", fill="both", expand=True)
+            self.body = ttk.Frame(self.canvas)
+            self._item = self.canvas.create_window(0, 0, anchor="nw", window=self.body)
+            self.scrolls = False  # is there more than can be seen?
+            self.canvas.bind("<Configure>", lambda e: self._fit())
+            self.body.bind("<Configure>", lambda e: self._fit())
+
+        def _fit(self) -> None:
+            need, have = self.body.winfo_reqheight(), self.canvas.winfo_height()
+            if (need > have) != self.scrolls:
+                self.scrolls = need > have
+                if self.scrolls:
+                    self.bar.pack(side="right", fill="y")
+                else:
+                    self.bar.pack_forget()
+                    self.canvas.yview_moveto(0.0)
+            w = self.canvas.winfo_width()
+            self.canvas.itemconfigure(self._item, width=w, height=max(need, have))
+            self.canvas.configure(scrollregion=(0, 0, w, max(need, have)))
+
+        def ready(self) -> None:
+            """Call when everything is in ``body``: the wheel and the keyboard then move the column."""
+            def each(w):
+                yield w
+                for c in w.winfo_children():
+                    yield from each(c)
+            for w in each(self.body):
+                if w.winfo_class() in self.WHEEL and not isinstance(w, ImageView):
+                    w.bind("<MouseWheel>", self._wheel, add="+")
+                w.bind("<FocusIn>", lambda e, w=w: self.see(w), add="+")
+            self.canvas.bind("<MouseWheel>", self._wheel, add="+")
+
+        def _wheel(self, e) -> None:
+            if self.scrolls:
+                self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+
+        def see(self, w) -> None:
+            """Scroll so that the control ``w`` can be seen."""
+            if not self.scrolls:
+                return
+            self.update_idletasks()
+            top = w.winfo_rooty() - self.body.winfo_rooty()
+            total, have = max(1, self.body.winfo_height()), self.canvas.winfo_height()
+            first = self.canvas.yview()[0] * total
+            if top < first:
+                self.canvas.yview_moveto(max(0.0, (top - 4) / total))
+            elif top + w.winfo_height() > first + have:
+                self.canvas.yview_moveto(min(1.0, (top + w.winfo_height() + 4 - have) / total))
+
+    class Wrap(ttk.Frame):
+        """A row of controls that goes on in a second row when it is too long for the window.
+
+        ``put(control)`` adds one at the left end, ``put(control, right=True)`` one of those
+        that stand at the right end; ``before``: pixels of room in front of it.  While all of
+        them fit the row looks as a packed row does.  (Packed, the controls that came last were
+        simply not there in a narrow window: "Open file" and "Open folder" over a rendered page
+        on a screen of 1280 pixels, "Format" over the text.)"""
+
+        def __init__(self, master, **kw):
+            super().__init__(master, **kw)
+            self._items: list = []  # (control, at the right end?, room before it)
+            self._laid = None
+            self.bind("<Configure>", lambda e: self._lay(e.width))
+
+        def put(self, w, right: bool = False, before: int = 0):
+            self._items.append((w, right, before))
+            self._laid = None
+            # (it asks for the room of its one row, as a packed row does - it takes less)
+            self.configure(width=sum(i.winfo_reqwidth() + (b if k else 0) for k, (i, _, b) in enumerate(self._items)),
+                           height=max(i.winfo_reqheight() for i, _, _ in self._items))
+            return w
+
+        def _lay(self, width: int) -> None:
+            items = [i for i in self._items if not i[1]] + [i for i in self._items if i[1]]
+            sizes = tuple((w.winfo_reqwidth(), w.winfo_reqheight()) for w, _, _ in items)
+            if self._laid == (width, sizes) or not items:
+                return
+            self._laid = (width, sizes)
+            def flow(some) -> list:
+                rows, used = [[]], 0
+                for item, rw in some:
+                    need = rw + (item[2] if rows[-1] else 0)
+                    if rows[-1] and used + need > width:
+                        rows.append([])
+                        used, need = 0, rw
+                    rows[-1].append((item, rw))
+                    used += need
+                return rows
+
+            def long(row) -> int:
+                return sum(rw + (item[2] if k else 0) for k, (item, rw) in enumerate(row))
+
+            sized = [(item, rw) for item, (rw, _) in zip(items, sizes)]
+            first, last = [s for s in sized if not s[0][1]], [s for s in sized if s[0][1]]
+            rows = flow(first) if first else []
+            if last and rows and long(rows[-1] + last) <= width:
+                rows[-1] = rows[-1] + last  # (all of the right end beside the last of the left)
+            elif last:
+                rows += flow(last)  # (... or in a row of their own: they stay together)
+            y = 0
+            for row in rows:
+                high = max(w.winfo_reqheight() for (w, _, _), _ in row)
+                total = sum(rw + (before if k else 0) for k, ((_, _, before), rw) in enumerate(row))
+                x = 0
+                pushed = False
+                for k, ((w, right, before), rw) in enumerate(row):
+                    if k:
+                        x += before
+                    if right and not pushed:
+                        x += max(0, width - total)  # (the ones of the right end stand at the right end)
+                        pushed = True
+                    tall = high if w.winfo_class() == "TSeparator" else w.winfo_reqheight()
+                    w.place(x=x, y=y + (high - tall) // 2, width=rw, height=tall)
+                    x += rw
+                y += high + (3 if row is not rows[-1] else 0)
+            if int(self.winfo_reqheight()) != y:
+                self.configure(height=y)
+
     class App:
         def __init__(self, root: tk.Tk):
             self.root = root
@@ -425,10 +593,12 @@ def create():
             self.jobs: queue.Queue = queue.Queue()
             self.started = 0.0
             root.title("Handwriter")
-            root.geometry(self.settings.get("geometry", "1500x900"))
-            root.minsize(1000, 600)
+            screen = root.winfo_screenwidth(), root.winfo_screenheight()
+            root.geometry(fit_geometry(self.settings.get("geometry", "1500x900"), *screen))
+            root.minsize(*least_size(1000, 600, *screen))
             root.protocol("WM_DELETE_WINDOW", self.close)
             self.ImageView = ImageView  # (the window "Libraries" shows its pictures with the same view)
+            self.Scrolled = Scrolled  # (... and its columns of controls scroll the same way)
             self.library_window = None
             self._build()
             self._restore()
@@ -444,17 +614,23 @@ def create():
             panes = ttk.PanedWindow(root, orient="horizontal")
             panes.pack(fill="both", expand=True)
 
+            def divider(e, done=[]):  # noqa: B006  (once, when the window has its size)
+                if not done and e.width > 2 * SPLIT_LEAST:
+                    done.append(True)
+                    panes.after_idle(lambda: panes.sashpos(0, max(SPLIT_LEAST, e.width // 2 - SPLIT_LEFT)))
+            panes.bind("<Configure>", divider, add="+")
+
             # -- left: the solution
             left = ttk.Frame(panes, padding=6)
             panes.add(left, weight=1)
-            bar = ttk.Frame(left)
+            bar = Wrap(left)
             bar.pack(fill="x")
-            for label, cmd in (("Open…", self.open_file), ("Save", self.save), ("Save as…", self.save_as)):
-                ttk.Button(bar, text=label, command=cmd).pack(side="left", padx=(0, 4))
-            ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-            ttk.Button(bar, text="Check  (F5)", command=self.check).pack(side="left")
-            ttk.Button(bar, text="Copy converter prompt", command=self.copy_prompt).pack(side="right")
-            ttk.Button(bar, text="Format", command=lambda: self._open_doc("FORMAT.md")).pack(side="right", padx=4)
+            for k, (label, cmd) in enumerate((("Open…", self.open_file), ("Save", self.save), ("Save as…", self.save_as))):
+                bar.put(ttk.Button(bar, text=label, command=cmd), before=4 if k else 0)
+            bar.put(ttk.Separator(bar, orient="vertical"), before=10)
+            bar.put(ttk.Button(bar, text="Check  (F5)", command=self.check), before=6)
+            bar.put(ttk.Button(bar, text="Format", command=lambda: self._open_doc("FORMAT.md")), right=True, before=8)
+            bar.put(ttk.Button(bar, text="Copy converter prompt", command=self.copy_prompt), right=True, before=4)
             self.file_label = ttk.Label(left, text="(new solution)", foreground="#555")
             self.file_label.pack(fill="x", pady=(6, 2))
 
@@ -513,6 +689,21 @@ def create():
 
             t1 = ttk.Frame(self.tabs, padding=8)
             self.tabs.add(t1, text="  Pages  ")
+            # The row with "Render" first, at the foot of the tab: it is there whatever the height
+            # of the window.  Everything else lies in a column over it that scrolls when the
+            # window is too low for it (a screen with a display scale of 150 % leaves a program
+            # 650 pixels of height): the preview gives way first, down to ``PREVIEW_LEAST``.
+            go = ttk.Frame(t1)
+            go.pack(side="bottom", fill="x", pady=(10, 0))
+            self.go = ttk.Button(go, text="Render  (F9)", style="Go.TButton", command=self.render)
+            self.go.pack(side="left")
+            self.progress = ttk.Progressbar(go, mode="indeterminate", length=180)
+            self.progress.pack(side="left", padx=10)
+            self.status = ttk.Label(go, text="")
+            self.status.pack(side="left", fill="x", expand=True)
+            self.page_settings = Scrolled(t1)
+            self.page_settings.pack(fill="both", expand=True)
+            t1 = self.page_settings.body
             ttk.Label(t1, text="Page photos, in the order they are written on:").pack(anchor="w")
             row = ttk.Frame(t1)
             row.pack(fill="x", pady=4)
@@ -524,7 +715,7 @@ def create():
             for label, cmd in (("Add…", self.add_pages), ("Remove", self.remove_page), ("Up", lambda: self.move_page(-1)),
                                ("Down", lambda: self.move_page(1))):
                 ttk.Button(col, text=label, command=cmd, width=9).pack(pady=1)
-            self.preview = ImageView(t1, height=260)
+            self.preview = ImageView(t1, height=PREVIEW_LEAST)
             self.preview.pack(fill="both", expand=True, pady=6)
 
             opts = ttk.Frame(t1)
@@ -570,30 +761,21 @@ def create():
             self.deform_label = ttk.Label(shapes, text="", foreground="#555", width=DEFORM_LABEL)
             self.deform_label.pack(side="left")
             self._deform_shown()
-            go = ttk.Frame(t1)
-            go.pack(fill="x", pady=(10, 0))
-            self.go = ttk.Button(go, text="Render  (F9)", style="Go.TButton", command=self.render)
-            self.go.pack(side="left")
-            self.progress = ttk.Progressbar(go, mode="indeterminate", length=180)
-            self.progress.pack(side="left", padx=10)
-            self.status = ttk.Label(go, text="")
-            self.status.pack(side="left", fill="x", expand=True)
+            self.page_settings.ready()
 
             t2 = ttk.Frame(self.tabs, padding=8)
             self.tabs.add(t2, text="  Result  ")
-            nav = ttk.Frame(t2)
+            nav = Wrap(t2)
             nav.pack(fill="x", pady=(0, 6))
-            ttk.Button(nav, text="◀", width=3, command=lambda: self.show_page(self.shown - 1)).pack(side="left")
-            self.page_label = ttk.Label(nav, text="no pages yet", width=22, anchor="center")
-            self.page_label.pack(side="left")
-            ttk.Button(nav, text="▶", width=3, command=lambda: self.show_page(self.shown + 1)).pack(side="left")
-            ttk.Button(nav, text="Whole page", command=lambda: self.result.whole()).pack(side="left", padx=(12, 2))
-            ttk.Button(nav, text="Actual size", command=lambda: self.result.actual()).pack(side="left")
+            nav.put(ttk.Button(nav, text="◀", width=3, command=lambda: self.show_page(self.shown - 1)))
+            self.page_label = nav.put(ttk.Label(nav, text="no pages yet", width=22, anchor="center"))
+            nav.put(ttk.Button(nav, text="▶", width=3, command=lambda: self.show_page(self.shown + 1)))
+            nav.put(ttk.Button(nav, text="Whole page", command=lambda: self.result.whole()), before=12)
+            nav.put(ttk.Button(nav, text="Actual size", command=lambda: self.result.actual()), before=2)
             self.inspect = tk.BooleanVar(value=False)
-            ttk.Checkbutton(nav, text="Inspect: click a letter to see where it comes from",
-                            variable=self.inspect).pack(side="left", padx=(14, 0))
-            ttk.Button(nav, text="Open folder", command=self.open_folder).pack(side="right")
-            ttk.Button(nav, text="Open file", command=self.open_output).pack(side="right", padx=4)
+            nav.put(ttk.Checkbutton(nav, text="Inspect: click a letter to see where it comes from", variable=self.inspect), before=14)
+            nav.put(ttk.Button(nav, text="Open file", command=self.open_output), right=True, before=8)
+            nav.put(ttk.Button(nav, text="Open folder", command=self.open_folder), right=True, before=4)
             self.result = ImageView(t2)
             self.result.pack(fill="both", expand=True)
             self.result.bind("<ButtonPress-1>", lambda e: setattr(self, "_down", (e.x, e.y)), add="+")
@@ -1059,7 +1241,18 @@ def create():
                            "geometry": self.root.geometry()})
             self.root.destroy()
 
-    root = tk.Tk()
+    # Tk reads some forty small files of its own as it starts.  When something else has one of
+    # them open at that instant (a second window starting, a virus scanner) Windows now and then
+    # says "no such file", and Tk gives up with "Can't find a usable init.tcl / tk.tcl" - one
+    # start in ten when four windows started together.  A moment later the file is there.
+    for attempt in range(4):
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError as e:
+            if attempt == 3 or "usable" not in str(e):
+                raise
+            time.sleep(0.2 * (attempt + 1))
     return root, App(root)
 
 

@@ -214,3 +214,51 @@ def test_a_big_picture_is_moved_not_drawn_anew(tmp_path, monkeypatch):
         assert v.ox == ox
     finally:
         root.destroy()
+
+
+def test_a_window_is_made_to_fit_its_screen():
+    """With a display scale above 100 % Windows gives a program that does not scale itself a
+    smaller screen (1280 x 720 for 1920 x 1080 at 150 %).  A window is opened no larger than
+    that - and one that fits is left exactly as it was saved, its place too."""
+    assert gui.fit_geometry("1920x1009+91+47", 1920, 1080) == "1920x1009+91+47"
+    assert gui.fit_geometry("1500x900", 1920, 1080) == "1500x900"
+    w, h = (int(v) for v in gui.fit_geometry("1500x900", 1280, 720).split("+")[0].split("x"))
+    assert w == 1280 and 600 <= h < 720
+    assert gui.fit_geometry("1500x900+400+200", 1093, 614).endswith("+0+0")  # (its title bar on the screen)
+    assert gui.fit_geometry("not a geometry", 1280, 720) == "not a geometry"
+    assert gui.least_size(1000, 600, 1920, 1080) == (1000, 600)
+    lw, lh = gui.least_size(1000, 600, 911, 512)
+    assert lw <= 911 and lh < 512  # (a window can always be made as small as its screen)
+
+
+def test_every_control_of_the_window_can_be_reached_on_a_small_screen(tmp_path, monkeypatch):
+    """The button "Render" and the last rows of the settings were below the edge of the window on
+    a laptop with a display scale of 150 % (a stranger could not render at all): what is packed
+    one under the other and does not fit is simply not there.  Now "Render" stands at the foot of
+    its tab at any height, the settings over it give way and at last scroll, and rows of buttons
+    go on in a second row in a narrow window."""
+    import guifit
+    monkeypatch.setattr(gui, "SETTINGS", tmp_path / "gui.json")
+    try:
+        root, app = gui.create()
+    except Exception as e:  # noqa: BLE001  (no display on this machine)
+        pytest.skip(f"no display: {e}")
+    try:
+        for size in ("1500x900", "1280x650", "1093x550", "1000x520"):
+            guifit.unseen(root, size)
+            assert guifit.every_tab(root, app.tabs) == {}, size
+            assert app.go.winfo_viewable() and app.go.winfo_height() >= app.go.winfo_reqheight() - 1, size
+            assert not app.page_settings.scrolls or size == "1000x520", size  # (the preview gives way first)
+        # lower still: the settings scroll, "Render" stays, and every setting can be brought into view
+        guifit.unseen(root, "1000x430")
+        assert app.page_settings.scrolls and guifit.every_tab(root, app.tabs) == {}
+        foot = root.winfo_rooty() + root.winfo_height()
+        assert app.go.winfo_viewable() and app.go.winfo_rooty() + app.go.winfo_height() <= foot
+        view = app.page_settings.canvas
+        assert app.deform_scale.winfo_rooty() + app.deform_scale.winfo_height() > view.winfo_rooty() + view.winfo_height()  # (below what is seen)
+        app.page_settings.see(app.deform_scale)
+        root.update()
+        assert view.winfo_rooty() <= app.deform_scale.winfo_rooty()
+        assert app.deform_scale.winfo_rooty() + app.deform_scale.winfo_height() <= view.winfo_rooty() + view.winfo_height()
+    finally:
+        root.destroy()

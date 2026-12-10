@@ -64,7 +64,9 @@ class RowsTab:
         right.pack(side="left", fill="both", expand=True, padx=(8, 0))
         self.why = ttk.Label(right, text="", wraplength=760, justify="left", foreground="#b05a00")
         self.why.pack(anchor="w")
-        self.view = win.app.ImageView(right, height=300)
+        # (the picture asks for little and takes what is left: in a low window it gives way, and
+        # the entry and the buttons under it stay)
+        self.view = win.app.ImageView(right, height=80)
         self.view.pack(fill="both", expand=True, pady=4)
         self.view.bind("<ButtonRelease-1>", self._released, add="+")
         self.view.bind("<ButtonPress-1>", self._pressed, add="+")
@@ -763,7 +765,10 @@ class LettersDialog:
         self.before = (whole, list(start) if (built is not None or self.mine) and not whole else None)
         self.cuts = list(start)
         self.struck = fixing.struck(place, g.origin)
-        self.scale = max(0.5, min(1.6, self.WIDEST / first.image.width, self.TALLEST / first.image.height))
+        # (no larger than the screen leaves room for: the buttons stand under the picture)
+        widest = max(300, min(self.WIDEST, win.top.winfo_screenwidth() - 60))
+        tallest = max(120, min(self.TALLEST, win.top.winfo_screenheight() - 330))
+        self.scale = max(0.5, min(1.6, widest / first.image.width, tallest / first.image.height))
         self.drag: int | None = None
         self._tk = None
         top = self.top = tk.Toplevel(win.top)

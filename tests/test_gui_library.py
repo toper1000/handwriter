@@ -129,6 +129,30 @@ def test_the_review_tabs_record_what_the_user_does(app, monkeypatch):
     assert "not one of this library" in win.status.cget("text")
 
 
+def test_every_control_of_the_window_libraries_can_be_reached_on_a_small_screen(app):
+    """The window "Libraries" with an analysed page and a built library, as small as a screen of
+    1093 x 614 leaves it (a laptop of 1366 x 768 at a display scale of 125 %): every button of
+    every tab is there - "Build library" under the list of pages, the buttons under the picture
+    of a row."""
+    import guifit
+    from handwriter.library import Glyph, Library
+    place = libraries.create("Anna")
+    inkpage.make(place)
+    lib = Library()
+    a = np.zeros((60, 50), np.float32)
+    a[10:50, 20:28] = 1.5
+    lib.add(Glyph(0, "1", 0, "template", "A1/L1/3", 20, 50, 8, 40, 0, a=a.copy()))
+    word = np.zeros((80, 200), np.float32)
+    word[20:70, 10:190] = 1.2
+    lib.add(Glyph(0, "word", 0, "template", "W3/L2/1", 0, 70, 180, 50, 0, text="так", a=word))
+    lib.save(place.library)
+    guifit.unseen(app.root, "1280x650")
+    win = gui_library.open_window(app)
+    for size in ("1320x860", "1093x550", "1000x520"):
+        guifit.unseen(win.top, size)
+        assert guifit.every_tab(win.top, win.tabs) == {}, size
+
+
 def test_a_click_on_a_rendered_page_opens_what_stands_there(app, monkeypatch):
     place = libraries.create("Anna")
     places.use(place)

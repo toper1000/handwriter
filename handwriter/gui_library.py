@@ -82,8 +82,10 @@ class LibraryWindow:
         self.app = app
         self.top = tk.Toplevel(app.root)
         self.top.title("Libraries")
-        self.top.geometry("1320x860")
-        self.top.minsize(1000, 640)
+        from .gui import fit_geometry, least_size
+        screen = self.top.winfo_screenwidth(), self.top.winfo_screenheight()
+        self.top.geometry(fit_geometry("1320x860", *screen))  # (no larger than the screen: see ``gui.fit_geometry``)
+        self.top.minsize(*least_size(1000, 640, *screen))
         self.jobs: queue.Queue = queue.Queue()
         self.busy = False
         self.place = places.find()
@@ -172,12 +174,14 @@ class LibraryWindow:
         self.pages.column("what", width=210, stretch=False)
         self.pages.column("photo", width=50, stretch=False, anchor="center")
         self.pages.column("state", width=150, stretch=False)
+        # (the buttons first, at the foot: in a window too low for the whole list the list gives
+        # way - it scrolls -, not "Build library")
+        b = ttk.Frame(left)
+        b.pack(side="bottom", fill="x", pady=(6, 0))
         self.pages.pack(fill="y", expand=True)
         self.pages.tag_configure("doubt", foreground="#b05a00")
         self.pages.tag_configure("good", foreground="#1a7a1a")
         self.pages.bind("<<TreeviewSelect>>", lambda e: self._page_picked())
-        b = ttk.Frame(left)
-        b.pack(fill="x", pady=(6, 0))
         ttk.Button(b, text="Add photo...", command=self.add_photo).grid(row=0, column=0, sticky="ew", padx=(0, 4))
         ttk.Button(b, text="Add several...", command=self.add_photos).grid(row=0, column=1, sticky="ew")
         self.analyse_one = ttk.Button(b, text="Analyse this page", command=lambda: self.analyse([self._page()]))
@@ -192,13 +196,14 @@ class LibraryWindow:
         right.pack(side="left", fill="both", expand=True, padx=(8, 0))
         top = ttk.Frame(right)
         top.pack(fill="x")
-        self.page_title = ttk.Label(top, text="", font=("Segoe UI", 10, "bold"))
-        self.page_title.pack(side="left")
         self.show_what = tk.StringVar(value="write")
         ttk.Radiobutton(top, text="your photo", value="photo", variable=self.show_what,
                         command=self._page_picked).pack(side="right")
         ttk.Radiobutton(top, text="what to write", value="write", variable=self.show_what,
                         command=self._page_picked).pack(side="right", padx=8)
+        # (the title after the two choices: in a narrow window it is the title that is cut short)
+        self.page_title = ttk.Label(top, text="", font=("Segoe UI", 10, "bold"))
+        self.page_title.pack(side="left")
         self.page_view = self.app.ImageView(right)
         self.page_view.pack(fill="both", expand=True, pady=(4, 0))
         self.page_note = ttk.Label(right, text="", wraplength=760, justify="left", foreground="#444")
@@ -550,7 +555,9 @@ def inspect_dialog(app, hit) -> None:
     ttk.Label(body, text=o.title[:1].upper() + o.title[1:], font=("Segoe UI", 11, "bold")).pack(anchor="w")
     ttk.Label(body, text=(o.note + ("  " if o.note else "") + f"(line {hit.src_line} of the solution)").strip(),
               foreground="#444").pack(anchor="w")
-    img = review.glyph_picture(g, min(2.0, 700 / max(g.a.shape[1] + 20, 1), 260 / max(g.a.shape[0] + 20, 1)))
+    # (on a low screen the picture is smaller: the rows of buttons under it must be on the screen)
+    tall = max(80, min(260, top.winfo_screenheight() - 480))
+    img = review.glyph_picture(g, min(2.0, 700 / max(g.a.shape[1] + 20, 1), tall / max(g.a.shape[0] + 20, 1)))
     top._img = ImageTk.PhotoImage(img)
     ttk.Label(body, image=top._img, relief="solid", borderwidth=1).pack(anchor="w", pady=8)
     said = ttk.Label(body, text="", foreground="#1a7a1a", wraplength=700, justify="left")
