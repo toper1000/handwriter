@@ -15,6 +15,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _word_space(text: str) -> float:
+    """``--word-space``: a percentage the renderer takes (said here, before anything is loaded)."""
+    from .layout import WORD_SPACE_RANGE
+    try:
+        value = float(text.strip().rstrip("%"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of per cent") from None
+    low, high = (round(v * 100) for v in WORD_SPACE_RANGE)
+    if not low <= value <= high:
+        raise argparse.ArgumentTypeError(f"{text} is not between {low} and {high} (per cent)")
+    return value
+
+
 def _load_library():
     from . import places
     from .library import Library
@@ -73,7 +86,7 @@ def cmd_render(args) -> int:
             return 2
     out = render(doc, photos, lib, Path(args.out), seed=args.seed, name=args.name or Path(args.file).stem,
                  soften=args.soften, debug=args.debug, slips=args.slips, show_through=args.show_through,
-                 camera_filter=args.filter, deform=args.deform)
+                 camera_filter=args.filter, deform=args.deform, word_space=args.word_space / 100.0)
     print(out.summary())
     return 1 if (out.overflow or any("cannot write" in p for p in out.problems)) else 0
 
@@ -141,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="no two the same: every letter and word is bent a little each time it is written, so "
                         "that two copies of the same glyph never look exactly alike (STRENGTH: 1 if left out, "
                         "0.5 = half as much, 2 = twice and the most); default: off")
+    r.add_argument("--word-space", type=_word_space, default=100.0, metavar="PERCENT",
+                   help="the room between words in per cent of what the library gives: 130 = every space wider by "
+                        "three tenths, 80 = narrower by a fifth (50 to 200); default: 100 - as it is")
     r.add_argument("--filter", action="store_true",
                    help="experimental: the camera filter - the added ink is sharpened and coloured the way the "
                         "phone's processing did it to real ink; default: off")

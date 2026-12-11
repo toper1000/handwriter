@@ -105,7 +105,8 @@ unless you choose otherwise); **Paper** - whether the writing on the other side 
 through (see below; off unless you tick it); **Filter** - the experimental camera filter (see
 below; off unless you tick it); **Letters** - "no two the same": every letter and word bent a
 little each time it is written, with a slider for how much (see below; off unless you tick
-it); **Render** (F9) takes about a minute per page. If
+it); **Spaces** - a slider that makes the room between words wider or narrower (see below; 100 %
+= as it is); **Render** (F9) takes about a minute per page. If
 the text takes more pages than you gave photos, the photos are used again from the first, and
 the window says so. Tab *Result*: the
 written pages (wheel = zoom, drag = move, double click = whole page); with **Inspect** ticked, a
@@ -143,6 +144,7 @@ Everything below does the same from the command line.
    - `--show-through` lets the writing on the other side of a leaf show through the paper (see below).
    - `--filter` switches the experimental camera filter on (see below).
    - `--deform` (or `--deform 0.5` ... `--deform 2`) bends every letter a little each time it is written (see below).
+   - `--word-space 130` makes the room between words wider (80: narrower; 50 to 200 per cent of what it is - see below).
    - `--name NAME`, `--out FOLDER` choose where the result goes; `--debug` writes the ink layer to `out/debug/`.
    - Writing starts below anything already written on the page.
    - If the text takes more pages than photos were given, the photos are used again from the
@@ -279,6 +281,26 @@ tall letters look pulled.
 python -m tools.deform_sheet телевізорів Відповідь 5      the stored glyph, five bent copies, two of them laid on each other (out/sheets/deform_<name>.png)
 python -m tools.deform_sheet --strength 1.5 --copies 3 менша
 ```
+
+### The room between words
+
+How much room stands between two words is the writer's habit. When a library is built, the
+room between the words of its pages of running text is measured, and a render draws every
+space from those measurements: no two alike, one line a little closer as a whole, the next a
+little wider. The word lists of the template are not counted - there you are asked to leave
+about a cell, which says nothing about your habit. So a library made from the template pages
+alone holds no word spaces of its own, and the program takes usual ones: between 0.5 and 1.3
+cells (a cell is 5 mm), most of them a little under one cell, spread the same way. The report
+says so when it happens.
+
+Window: **Spaces** - the slider makes every space wider or narrower: 100 % is the room as the
+library gives it (or the usual room), 130 % every space wider by three tenths, 80 % narrower by
+a fifth; from 50 to 200 %. Command line: `--word-space 130`. It changes every space that is
+typed in a line of text - between words, after a comma or a colon, before and after a formula
+inside a sentence - and nothing else: not the room inside a formula, not the letters of a word.
+**At 100 % the pages are exactly the pages of before.** At any other setting the lines end at
+other words, so the whole text is laid out anew. The report names the setting when it is not
+100 %.
 
 ### The report
 

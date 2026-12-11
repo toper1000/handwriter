@@ -395,7 +395,7 @@ class Slips:
                     self.start.again()
                 else:
                     out.append(extra)
-                    at.gap = float(np.clip(hand.gap(("word", "word"), ("word", "word"), 0), 0.5 * C, 1.2 * C))
+                    at.gap = hand.wide(float(np.clip(hand.space(("word", "word"), ("word", "word")), 0.5 * C, 1.2 * C)))
             elif i > 0 and self._digit(at) and (not self._digit(atoms[i - 1]) or at.gap >= 0.3 * C) \
                     and (atoms[i - 1].last[1] not in ("dec", "punct", "pin") or at.gap >= 0.3 * C) \
                     and self.number():

@@ -63,6 +63,22 @@ DEFAULT_GAP = {
     ("*", "dec"): 0.02, ("*", "*"): 0.14,
 }
 
+# The room between two words for a library that holds none of its own.  Word spaces are
+# measured on pages of running text only (``build.natural_spacing``: on the word lists of the
+# template the writer was asked to leave about a cell), and the template has no such page - a
+# library made from the template alone knows nothing about them.  The guess above (0.14 cell)
+# was then caught by the lower limit of a line of text, and EVERY space came out exactly 0.45
+# cell wide (a stranger, 2026-12-11: "the spaces between words are too narrow").  The user's
+# values: 0.5 cell the smallest, 0.95 the middle, 1.30 the largest; in between, the shape of
+# measured writing - most spaces near the middle, few at the ends (his own twenty stand at
+# 0.52 / 0.73 / 0.94 / 1.05 / 1.31 at these five points).  Read like a measured gap: at the
+# point of the distribution the line stands at (``Hand.tight``), so a line is written a
+# little closer or a little wider as a whole.
+WORD_SPACE = ((0.12, 0.50), (0.25, 0.72), (0.50, 0.95), (0.75, 1.06), (0.88, 1.30))  # (point of the distribution, cells)
+# "Word spacing" (the slider of the window, ``--word-space``): how much wider or narrower than
+# the library gives them a render may ask the typed spaces to be
+WORD_SPACE_RANGE = (0.5, 2.0)
+
 
 @dataclass
 class Ink:
@@ -133,6 +149,8 @@ class Hand:
         self.recent: deque[int] = deque(maxlen=60)
         self.st = lib.stats or {}
         self.tight = 0.5  # where in the measured gap distribution this line currently sits
+        self.word_space = 1.0  # "Word spacing": every typed space so many times as wide (1.0: as it is - nothing of it runs)
+        self.usual_spaces = 0  # typed spaces that got a usual width, the library holding no measured one
         self.report: dict[str, dict] = {"synthesized": {}, "resized": {}, "stretched": {}, "assembled": {},
                                         "missing": {}}
         self.exclude: set[str] = set()  # origins (prefix match) that must not be used
@@ -414,6 +432,31 @@ class Hand:
             base = (1.0 - w) * base + w * own
             return base * C
         return base * C * (0.7 if level else 1.0)
+
+    def measured(self, a: tuple[str, str], b: tuple[str, str]) -> bool:
+        """Does the library hold enough gaps of this pair, or of its two classes, for ``gap`` to
+        draw from them (and not to guess)?"""
+        gaps = self.st.get("gaps", {})
+        return any(len(gaps.get(key) or ()) >= 5
+                   for lvl in ("m", "s") for key in (f"{lvl}:={a[0]}>{b[0]}", f"{lvl}:{a[1]}>{b[1]}"))
+
+    def space(self, a: tuple[str, str], b: tuple[str, str]) -> float:
+        """The room in pixels that a typed space leaves between two things in a line of text
+        (before the limits of the line).  The writer's own habit where the library holds it; a
+        library without measured word spaces gets the usual ones (``WORD_SPACE``)."""
+        word = ("word", "word")
+        if self.measured(word, word) or self.measured(a, b):
+            return self.gap(a, b, 0)  # (a library with measured word spaces: the call of before, nothing else)
+        self.usual_spaces += 1
+        q = float(np.clip(self.tight + self.rng.normal(0, 0.16), 0.1, 0.9))
+        return float(np.interp(q, [p for p, _ in WORD_SPACE], [v for _, v in WORD_SPACE])) * C
+
+    def wide(self, gap: float) -> float:
+        """A typed space as wide as this render was asked for ("Word spacing"): its limits grow
+        and shrink with it.  Ink that stands closer than touching (a negative gap) is left alone."""
+        if self.word_space == 1.0 or gap <= 0:
+            return gap
+        return gap * self.word_space
 
     def _records(self, name: str, **match) -> list[dict]:
         return [r for r in self.st.get(name, []) if all(r.get(k) == v for k, v in match.items())]
@@ -1268,7 +1311,7 @@ def text_box(hand: Hand, text: str, level: int) -> Box:
         if wb is None:
             raise MissingGlyph("word:" + w)
         if i:
-            x += hand.rng.uniform(0.8, 1.2) * C
+            x += hand.wide(hand.rng.uniform(0.8, 1.2) * C)
         out.add(wb, x)
         x += wb.w
     out.first = out.last = ("word", "word")

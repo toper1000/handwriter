@@ -83,12 +83,13 @@ class Session:
         return Checked(res.ok, rows, f"{'OK' if res.ok else 'NOT OK'}: {errors} error(s), {warnings} warning(s)")
 
     def render(self, text: str, pages: list[Path], out_dir: Path, seed: int | None, name: str, slips: str = "off",
-               show_through: bool = False, camera_filter: bool = False, deform: float = 0.0):
+               show_through: bool = False, camera_filter: bool = False, deform: float = 0.0, word_space: float = 1.0):
         """Write the solution onto the page photos.  Returns pipeline.RenderResult.
         ``slips``: "off", "few" or "more" - slips of the pen added by the program (``slips.py``).
         ``show_through``: the writing on the other side of a leaf shows through the paper.
         ``camera_filter``: experimental - the ink sharpened and coloured as the phone does it.
-        ``deform``: 0 = off; else how strongly every glyph is bent each time it is written (1 = usual)."""
+        ``deform``: 0 = off; else how strongly every glyph is bent each time it is written (1 = usual).
+        ``word_space``: 1 = the room between words as the library gives it; 1.3 = wider by three tenths."""
         from .document import parse_document
         from .pipeline import render
         doc = parse_document(text)
@@ -98,6 +99,8 @@ class Session:
             if not Path(p).exists():
                 raise FileNotFoundError(f"page photo not found: {p}")
         more = {"deform": float(deform)} if deform and deform > 0 else {}  # (off: the call of before)
+        if word_space and word_space != 1.0:
+            more["word_space"] = float(word_space)
         return render(doc, [Path(p) for p in pages], self.lib(), Path(out_dir), seed=seed, name=name or "render",
                       slips=slips, show_through=show_through, camera_filter=camera_filter, **more)
 
@@ -180,8 +183,30 @@ def deform_text(strength) -> str:
     return f"{v:.2f} - {word}"
 
 
+SPACE_USUAL = 100  # per cent: where the slider "Word spacing" starts - the room between words as the library gives it
+SPACE_RANGE = (50, 200)  # ... and its two ends (``layout.WORD_SPACE_RANGE`` in per cent; a test holds the two together)
+SPACE_LABEL = 24  # characters: room for the longest text beside that slider ("95 % - closer together")
+
+
+def space_percent(value) -> int:
+    """A word spacing the slider can show, whatever was stored or dragged (steps of 5 per cent)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return SPACE_USUAL
+    if not v == v:  # (NaN)
+        return SPACE_USUAL
+    return int(round(min(max(v, SPACE_RANGE[0]), SPACE_RANGE[1]) / 5.0)) * 5
+
+
+def space_text(value) -> str:
+    v = space_percent(value)
+    return f"{v} % - " + ("as usual" if v == SPACE_USUAL else "closer together" if v < SPACE_USUAL else "further apart")
+
+
 SCREEN_EDGE = 64  # pixels of the screen's height that are not a window's: the task bar, the title bar of the window
-PREVIEW_LEAST = 80  # pixels: how low the preview of a page photo may become before the tab scrolls
+PREVIEW_LEAST = 64  # pixels: how low the preview of a page photo may become before the tab scrolls (it was 80 until
+# the row "Spaces" came: with it the settings would scroll in a window 550 pixels tall - a laptop of 1366 x 768 at 125 %)
 SPLIT_LEFT = 47  # pixels: the divider between the text and the pages stands so far left of the middle of the window ...
 SPLIT_LEAST = 300  # ... and leaves the text at least this much
 
@@ -761,6 +786,17 @@ def create():
             self.deform_label = ttk.Label(shapes, text="", foreground="#555", width=DEFORM_LABEL)
             self.deform_label.pack(side="left")
             self._deform_shown()
+            ttk.Label(opts, text="Spaces").grid(row=7, column=0, sticky="w", pady=2)
+            spaces = ttk.Frame(opts)
+            spaces.grid(row=7, column=1, sticky="w", padx=6)
+            ttk.Label(spaces, text="the room between words").pack(side="left")
+            self.word_space = tk.DoubleVar(value=SPACE_USUAL)
+            self.space_scale = ttk.Scale(spaces, from_=SPACE_RANGE[0], to=SPACE_RANGE[1], orient="horizontal", length=150,
+                                         variable=self.word_space, command=lambda _v: self._space_shown())
+            self.space_scale.pack(side="left", padx=(12, 6))
+            self.space_label = ttk.Label(spaces, text="", foreground="#555", width=SPACE_LABEL)
+            self.space_label.pack(side="left")
+            self._space_shown()
             self.page_settings.ready()
 
             t2 = ttk.Frame(self.tabs, padding=8)
@@ -1062,12 +1098,14 @@ def create():
             through = bool(self.show_through.get())
             filtered = bool(self.camera_filter.get())
             bent = deform_amount(self.deform.get(), self.deform_strength.get())
+            wide = space_percent(self.word_space.get()) / 100.0
 
             def job():
                 checked = self.session.check(text)
                 if not checked.ok:
                     return "checked", checked
-                return "rendered", (checked, self.session.render(text, pages, out, seed, name, slips, through, filtered, bent))
+                return "rendered", (checked, self.session.render(text, pages, out, seed, name, slips, through, filtered,
+                                                                 bent, wide))
             self._work("Writing… about a minute per page", job)
 
         def _work(self, what: str, job) -> None:
@@ -1190,6 +1228,8 @@ def create():
             self.deform.set(s.get("deform") is True)
             self.deform_strength.set(deform_stored(s))
             self._deform_shown()
+            self.word_space.set(space_percent(s.get("word_space", SPACE_USUAL)))
+            self._space_shown()
             self._library_shown()
             self._list_pages()
             last = s.get("file")
@@ -1228,6 +1268,10 @@ def create():
             self.deform_scale.state(["!disabled"] if on else ["disabled"])
             self.deform_label.config(text=deform_text(self.deform_strength.get()) if on else "")
 
+        def _space_shown(self) -> None:
+            """The slider "Word spacing" says what it is set to."""
+            self.space_label.config(text=space_text(self.word_space.get()))
+
         def close(self) -> None:
             if self.busy and not messagebox.askokcancel("Handwriter", "A page is being written. Close anyway?"):
                 return
@@ -1238,6 +1282,7 @@ def create():
                            "slips": slips_level(self.slips.get()), "show_through": bool(self.show_through.get()),
                            "filter": bool(self.camera_filter.get()),
                            "deform": bool(self.deform.get()), "deform_level": deform_strength(self.deform_strength.get()),
+                           "word_space": space_percent(self.word_space.get()),
                            "geometry": self.root.geometry()})
             self.root.destroy()
 

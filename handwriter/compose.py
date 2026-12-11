@@ -304,8 +304,12 @@ class Composer:
                         # ran together: «q1=0,1,q2=0,15,q3=0,2».
                         at.gap = max(at.gap, 0.38 * C)
                 else:
-                    g = hand.gap(a if a[1] != "dig" else ("word", "word"), b if b[1] != "dig" else ("word", "word"), 0)
+                    # (``space``: his own habit, or the usual room where a library holds none -
+                    # it used to be the lower limit here for every space of such a library)
+                    g = hand.space(a if a[1] != "dig" else ("word", "word"), b if b[1] != "dig" else ("word", "word"))
                     at.gap = float(np.clip(g, 0.45 * C, 1.5 * C))  # between words: about a cell
+                # "Word spacing": every typed space as wide as the render was asked for (as it is: nothing happens)
+                at.gap = hand.wide(at.gap)
                 if prev.brk is None and at.first[0] != "dash":
                     # (no line begins with a dash: there is no break in front of one - it stays
                     # at the end of its line or goes over together with the word before it,

@@ -13,7 +13,7 @@ from .compose import Area, Composer, PageLayout
 from .document import Document
 from .imageio import Photo, load_photo, save_jpeg
 from .ink import InkColour
-from .layout import Hand, MissingGlyph
+from .layout import WORD_SPACE, WORD_SPACE_RANGE, Hand, MissingGlyph
 from .library import Library
 from .page import PageGeom, analyze_page
 from .preview import lib_colour
@@ -51,6 +51,7 @@ class RenderResult:
     looped: str = ""  # said when the text took more pages than photos were given and the photos were used again
     filtered: str = ""  # said when the camera filter was on
     deformed: str = ""  # said when every glyph was bent a little (``deform``)
+    spacing: list[str] = field(default_factory=list)  # said when the room between words is not the library's own
 
     def summary(self) -> str:
         out = [f"seed {self.seed}"]
@@ -76,6 +77,7 @@ class RenderResult:
             out.append(self.filtered)
         if self.deformed:
             out.append(self.deformed)
+        out.extend(self.spacing)
         if self.looped:
             out.append(self.looped)
         for p in self.problems:
@@ -148,10 +150,13 @@ def render(doc: Document, photos: list[Path], lib: Library, out_dir: Path, seed:
            name: str = "render", colour: InkColour | None = None, soften: float | None = None,
            var: Variation | None = None, avoid: tuple[str, ...] = (), synth=None, word_synth=None,
            debug: bool = False, slips: str = "off", show_through: bool = False,
-           camera_filter: bool = False, deform: float = 0.0) -> RenderResult:
+           camera_filter: bool = False, deform: float = 0.0, word_space: float = 1.0) -> RenderResult:
     """Render ``doc`` onto the given page photos (in order).  If the text takes more pages than
     photos were given, the photos are used again from the first (``RenderResult.looped`` says so).
 
+    ``word_space``: 1 = the room between words as the library gives it; 1.3 = every typed space
+    wider by three tenths, 0.8 narrower by a fifth (``layout.WORD_SPACE_RANGE``).  Other spaces
+    move the line ends, so the pages are other pages than at 1.
     ``slips``: "off" (a spotless page, as always), "few" or "more" - words begun and struck out,
     numbers struck out, letters gone over a second time (``handwriter/slips.py``).
     ``show_through``: the writing on the other side of a leaf shows through the paper
@@ -164,6 +169,9 @@ def render(doc: Document, photos: list[Path], lib: Library, out_dir: Path, seed:
     the same with and without."""
     if slips not in SLIP_LEVELS:
         raise ValueError(f"slips: {slips!r} is not one of {', '.join(SLIP_LEVELS)}")
+    if not WORD_SPACE_RANGE[0] <= word_space <= WORD_SPACE_RANGE[1]:
+        raise ValueError(f"word spacing: {word_space * 100:g} % is not between {WORD_SPACE_RANGE[0] * 100:g} % "
+                         f"and {WORD_SPACE_RANGE[1] * 100:g} %")
     if seed is None:
         seed = int(np.random.SeedSequence().entropy % (2 ** 31))
     rng = np.random.default_rng(seed)
@@ -172,6 +180,8 @@ def render(doc: Document, photos: list[Path], lib: Library, out_dir: Path, seed:
     geoms = [page_geometry(p, ph) for p, ph in zip(photos, loaded)]
     hand = make_hand(lib, rng)
     hand.exclude = set(avoid)
+    if word_space != 1.0:
+        hand.word_space = float(word_space)
     comp = Composer(hand, rng)
     if slips != "off":
         from .slips import Slips
@@ -197,6 +207,13 @@ def render(doc: Document, photos: list[Path], lib: Library, out_dir: Path, seed:
         res.slips, res.slips_summary = list(comp.slips.done), comp.slips.summary()
     if comp.squeezed:
         res.report.setdefault("squeezed", {})["lines tightened at the right edge"] = comp.squeezed
+    if hand.usual_spaces:
+        res.spacing.append("spaces between words: this library holds no measured ones, so usual widths were taken - "
+                           f"{WORD_SPACE[0][1]:g} to {WORD_SPACE[-1][1]:g} cells, mostly about "
+                           f"{WORD_SPACE[len(WORD_SPACE) // 2][1]:g}; \"Word spacing\" makes them wider or narrower")
+    if word_space != 1.0:
+        res.spacing.append(f"word spacing {word_space * 100:g} %: every space between words "
+                           f"{'wider' if word_space > 1 else 'narrower'} than the library gives it")
     if colour is None:
         colour = lib_colour(lib)
         colour = InkColour(colour.grid, colour.dens * np.array([1.0, 1.0, BLUE_TRIM], np.float32))
