@@ -82,7 +82,11 @@ taken for a speck or a crossed-out bit.
 - If the row holds something else than the template (you crossed a word out, wrote "10" for a word, skipped \
 something): type what is REALLY written, word for word, into the field and press *Analyse again*. Write ~ \
 for a crossed-out bit.
-- If the row is a mess, press *Leave this row out*. Nothing of it will be used.
+- If the row is a mess, press *Leave this row out*. Nothing of it will be used. Changed your mind? Pick the \
+row again - the same button now says *Use this row again*.
+- On a page of symbols the field takes a number instead: if this row of your page is another row of the \
+template than the program took it for (you wrote a row again further down), type the number of that template \
+row and press *Analyse again*.
 - A piece of ink in the wrong colour: click the letter or symbol it belongs to (it turns black), then hold \
 Ctrl and click the piece - that adds it (or takes it away again). *Not writing* marks a clicked piece as a speck. \
 A click on white paper (or Esc) lets go of what you picked.

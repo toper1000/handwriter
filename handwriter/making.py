@@ -354,6 +354,26 @@ def set_row(place: Place, page: str, row: int, text: str) -> None:
         _write_kept(place, page, kept, kept_junk(place, page))
 
 
+def unset_row(place: Place, page: str, row: int) -> bool:
+    """Take back what the user said about row ``row`` - above all that it is to be left out: with
+    the next ``analyse`` the row is what the template has there again (a page of words: its text;
+    a page of symbols: the next row of the template, in order).  Returns whether there was
+    anything to take back.
+
+    (Until 2026-12-12 a row that was left out stayed out: an empty field changed nothing, and that
+    typing its text - or, on a page of symbols, the number of its row in the template - brings
+    it back was said nowhere.  A stranger: "if you cancel the use of a row it is then impossible
+    to return it to use".)"""
+    rows = said(place, page)
+    if rows.pop(int(row), None) is None:
+        return False
+    if rows:
+        _write_said(place, page, rows)
+    else:
+        _hints_file(place, page).unlink()
+    return True
+
+
 def _worth_a_look(note: str) -> bool:
     """A single letter or a mark is written twice as wide by one hand as by another: its width
     says nothing unless it is far off (a crossed-out letter beside it, a missing one)."""
@@ -379,9 +399,10 @@ def analyse(place: Place, page: str, log: Callable[[str], None] = lambda s: None
         if (place.cache / f"{page}.prep.npz").exists() and not (place.harvest / f"{page}.txt").exists():
             # The page was prepared but never analysed to the end (the analysis failed, or the
             # program has learned to divide a page better since): its rows and pieces are made
-            # anew from the ink that was read - nothing refers to their numbers yet.  (A page
-            # that failed once kept its wrong rows for good otherwise, whatever was mended.)
-            prep = prepare_again(page)
+            # anew from the ink that was read, the way rows are found today - nothing refers to
+            # their numbers yet.  (A page that failed once kept its wrong rows for good
+            # otherwise, whatever was mended.)
+            prep = prepare_again(page, anew=True)
         else:
             prep = prepare(page)
         user = said(place, page)

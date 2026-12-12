@@ -59,7 +59,8 @@ window has everything, and its first tab (*How to*) explains each step where you
    minute per page) and works out which ink is which letter.
 5. **Tab *Rows*:** the rows it is not sure of. Each is shown with every letter, word or symbol
    in its own colour. Where you crossed something out or wrote something else than the
-   template, type what is really there (or *Leave this row out*); a piece of ink in the wrong
+   template, type what is really there (or *Leave this row out* - on a row that is left out the
+   same button says *Use this row again*); a piece of ink in the wrong
    colour is moved with a click and Ctrl+click. A letter that got no ink at all is picked by its
    name in the strip under the picture; two things that touch and came out as one piece of ink
    (a dot of the row below sitting on a letter) are separated with *Cut ink*: draw a line
@@ -85,6 +86,14 @@ hour in the tabs *Rows* and *Glyphs* removes most of them, and *Inspect* removes
 meet them. The program was tuned on one person's joined, right-leaning handwriting of ordinary
 size; writing that is very different (printed letters, upright, very large) will need more of
 that care.
+
+**After an update of the program.** A page that was analysed keeps the rows and pieces of ink
+it was divided into - everything you corrected on it refers to them - so a newer version does
+not change it by itself. To have a page divided anew (pages of symbols analysed before
+12 December 2026 could come out with a row of integrals or sums cut in two, or with a row of
+nothing but the tails of the row above), give it its photo again with **Add photo...** and
+analyse it: your corrections of that page are gone with the old division; rows you had left out
+stay left out until you press *Use this row again*.
 
 **Several libraries.** Every library is one folder, `libraries/<name>/` (photos, what was found
 on them, your corrections, the built glyphs). The Libraries window lists them; *Write with this

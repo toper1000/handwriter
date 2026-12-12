@@ -148,13 +148,36 @@ def test_a_page_that_was_never_analysed_to_the_end_is_divided_anew(place, monkey
     inkpage.make(place)
     calls = []
     real = harvest.prepare_again
-    monkeypatch.setattr(harvest, "prepare_again", lambda name: (calls.append(name), real(name))[1])
+    monkeypatch.setattr(harvest, "prepare_again", lambda name, **how: (calls.append((name, how)), real(name, **how))[1])
     making.analyse(place, "W2")
     assert calls == []  # (analysed before: the prepared page is the one its alignment speaks of)
     (place.harvest / "W2.txt").unlink()  # as after an analysis that failed
     making.analyse(place, "W2")
-    assert calls == ["W2"]
+    assert calls == [("W2", {"anew": True})]  # ... its rows found the way rows are found today
     assert (place.harvest / "W2.txt").exists()
+
+
+def test_a_row_that_was_left_out_can_be_used_again(place):
+    """A stranger: "if you cancel the use of a row it is then impossible to return it to use".
+    What the user said about a row can be taken back - the row is then what the template has
+    there, as if he had said nothing."""
+    making.set_row(place, "A3", 11, "~")
+    making.set_row(place, "A3", 4, "5")
+    assert making.said(place, "A3") == {4: "5", 11: "~"}
+    assert making.unset_row(place, "A3", 11) and making.said(place, "A3") == {4: "5"}
+    assert not making.unset_row(place, "A3", 11)  # (nothing to take back)
+    assert making.unset_row(place, "A3", 4) and making.said(place, "A3") == {}
+    assert not making._hints_file(place, "A3").exists()
+    # a page of words: left out, the row is "~"; taken back, it is the row of the template again
+    import inkpage
+    inkpage.make(place)
+    first = making.analyse(place, "W2")
+    wanted = first.rows[1].text
+    assert wanted and wanted != making.SKIP
+    making.set_row(place, "W2", 2, making.SKIP)
+    assert making.analyse(place, "W2").rows[1].text == making.SKIP
+    assert making.unset_row(place, "W2", 2)
+    assert making.analyse(place, "W2").rows[1].text == wanted
 
 
 def test_a_click_on_a_rendered_page_finds_the_glyph_and_where_it_comes_from():

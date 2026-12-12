@@ -57,6 +57,7 @@ SPANNING = ("fracbar", "overline", "underline", "radical")
 LOW = ("comma", "period", "ldots")  # these lie at the line
 HIGH = ("prime", "degree")  # ... and these above the small letters
 SPECK = 100  # raster pixels: smaller blobs are dust (the smallest stroke, a minus in an exponent, has 500)
+PALE = 0.4  # of the usual darkest point of a piece of writing: ink left of the rows that stays under it is no writing
 
 
 class Blob:
@@ -546,6 +547,33 @@ def crossed_out(blobs: list[Blob], n_items: int) -> bool:
     return extent > 6.0 and max(b.w for b in blobs) > 0.6 * extent
 
 
+def left_of_the_rows(comps: dict, rows_of: dict[int, int], ppc: int) -> set[int]:
+    """The pieces of ink that are no writing because of where they lie.
+
+    The fold of the notebook and its staples show at the edge of the photo, left of where every
+    row begins: what lies clearly left of the rows (1.2 cells) is not writing.
+
+    And so is what ends before the rows begin and is PALE.  Beside the fold the printed lines lie
+    in shadow and come out as faint dashes, a cell long, right in front of the first symbol of a
+    row - which was given them (a stranger's page of integrals: eight first symbols with a dash
+    before them; they would have been written with it).  Such ink is a fifth to a third as dark
+    as writing where it is darkest; the palest first symbol of a row on the author's ten pages
+    is half as dark.  (``comps``: number -> piece with x0, x1, area, peak; ``rows_of``: number
+    -> its row, 0 the page code.)"""
+    starts = []
+    for line in sorted(set(rows_of.values())):
+        ls = [comps[i].x0 / ppc for i, k in rows_of.items() if k == line and comps[i].area >= 800 and comps[i].peak >= 1.2]
+        if line and ls:
+            starts.append(min(ls))
+    if len(starts) < 3:
+        return set()
+    begin = float(np.median(starts))
+    dark = [c.peak for c in comps.values() if c.area >= 800]
+    usual = float(np.median(dark)) if dark else 0.0
+    return {i for i in rows_of if comps[i].x1 / ppc < begin - 1.2
+            or (comps[i].x1 / ppc < begin - 0.05 and comps[i].peak < PALE * usual)}
+
+
 def propose(page: str, force: bool, auto_crossed: bool = False) -> list[str]:
     """Writes the alignment of the page; returns what deserves a look ("L7: ...").
     ``auto_crossed``: a row that looks crossed out (``crossed_out``) is left out without being told
@@ -561,17 +589,7 @@ def propose(page: str, force: bool, auto_crossed: bool = False) -> list[str]:
     rows_of = merged_rows(prep, hints)
     lines_found = sorted(set(rows_of.values()))
     rows = list(tpage.rows[1:])  # (row 0 is the page code)
-    # The fold of the notebook and its staples show at the edge of the photo, left of where every row
-    # begins: what lies clearly left of the rows is not writing.
-    starts = []
-    for line in lines_found:
-        ls = [prep.comps[i].x0 / prep.ppc for i, k in rows_of.items() if k == line and prep.comps[i].area >= 800
-              and prep.comps[i].peak >= 1.2]
-        if line and ls:
-            starts.append(min(ls))
-    margin = float(np.median(starts)) - 1.2 if len(starts) >= 3 else -1e9
-    gutter = {i for i in rows_of if prep.comps[i].x1 / prep.ppc < margin}
-    hint_junk = set(hint_junk) | gutter
+    hint_junk = set(hint_junk) | left_of_the_rows(prep.comps, rows_of, prep.ppc)
     text = [f"# {page}: proposed by tools.template_math from the manifest; then checked by eye and corrected by hand.",
             "# L0 is the page code."]
     junk: list[int] = []

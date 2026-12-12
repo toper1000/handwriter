@@ -15,6 +15,8 @@ import numpy as np
 from . import fixing, guidetext, making, review
 from .symbols import BY_LABEL
 
+LEAVE_OUT, USE_AGAIN = "Leave this row out", "Use this row again"  # what the one button of the tab Rows says
+
 
 def show_name(label: str) -> str:
     """How a symbol is named in the list: the sign itself where there is one, and its label."""
@@ -89,7 +91,10 @@ class RowsTab:
         self.entry.pack(side="left", fill="x", expand=True, padx=6)
         self.entry.bind("<Return>", lambda e: self.again())
         ttk.Button(form, text="Analyse again", command=self.again).pack(side="left")
-        ttk.Button(form, text="Leave this row out", command=self.leave_out).pack(side="left", padx=(6, 0))
+        # (one button, two things: a row that is in use can be left out, a row that is left out
+        # can be used again - the button says which, ``_row_picked``)
+        self.out_button = ttk.Button(form, text=LEAVE_OUT, width=max(len(LEAVE_OUT), len(USE_AGAIN)) - 1, command=self.out_or_back)
+        self.out_button.pack(side="left", padx=(6, 0))
         tools = ttk.Frame(right)
         tools.pack(fill="x", pady=(4, 0))
         ttk.Button(tools, text="Not writing", command=self.not_writing).pack(side="right")
@@ -218,7 +223,12 @@ class RowsTab:
         else:
             self.text.set(making.said(self.win.place, self.page).get(line, "").replace(making.SKIP, ""))
         self.why.configure(text="" if r is None or r.ok else "The program is not sure: " + "; ".join(r.notes)[:400])
+        self.out_button.configure(text=USE_AGAIN if self._left_out() else LEAVE_OUT)
         self._draw(keep_view=same)
+
+    def _left_out(self) -> bool:
+        """Did the user say that the row shown is not to be used?"""
+        return self.line is not None and making.said(self.win.place, self.page).get(self.line) == making.SKIP
 
     def _draw(self, keep_view: bool = False) -> None:
         if self.line is None or self.dividing:  # (while the page is divided again its file is being written)
@@ -440,6 +450,20 @@ class RowsTab:
             return
         making.set_row(self.win.place, self.page, self.line, making.SKIP)
         self._analyse(self.win.place, self.page)
+
+    def use_again(self) -> None:
+        """A row that was left out is a row of the page again: what the user said about it is
+        taken back, and the page is analysed again."""
+        if self.line is None or self.win.busy:
+            return
+        if making.unset_row(self.win.place, self.page, self.line):
+            self._analyse(self.win.place, self.page)
+
+    def out_or_back(self) -> None:
+        if self._left_out():
+            self.use_again()
+        else:
+            self.leave_out()
 
     def _analyse(self, place, page) -> None:
         self.win.changed()

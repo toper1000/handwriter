@@ -262,7 +262,7 @@ def _extract(name: str, photo, grid, is_template: bool, frame=None, tag: str = "
     bounds = frame
     if bounds is None and is_template:
         from .page import analyze_page
-        geom = analyze_page(photo.rgb, grid, with_ink=False)
+        geom = analyze_page(photo.rgb, grid, with_ink=False, sheet=True)
         bounds = (geom.left + 0.3, geom.top + 0.3, geom.right - 0.3, geom.bottom - 0.3)
     layer = extract_ink(photo.rgb, grid, bounds, keep_raw=keep_raw)
     if is_template:
@@ -277,15 +277,59 @@ def _extract(name: str, photo, grid, is_template: bool, frame=None, tag: str = "
     return layer
 
 
-def divide_rows(name: str, layer):
+# How the rows of a template page are found.  1: every page as a page of words - the rows are the
+# bumps of the ink profile (``rows.find_rows``).  2 (since 2026-12-12): a page of symbols as a
+# form - the template says how many rows it has and how far apart (``rows.find_form_rows``);
+# pages of words as before.  A page that is prepared keeps the way it was divided (``rows`` in
+# its prep.npz; none there: 1): the lines of its alignment and everything corrected by hand
+# name its rows and its pieces of ink, so it must come out the same whenever it is divided
+# again (a cut by hand in the window does that).  Only a page that is prepared for the first
+# time, or analysed anew, is divided the way of today.
+ROWS_NOW = 2
+_FORMS: dict = {}
+
+
+def form_of(name: str) -> list[tuple[int, float]] | None:
+    """What the template says about the rows of page ``name`` if it is a page of symbols: for every
+    row, the page code first, (how many printed lines below the row before it it begins, how tall
+    it is - cells).  None for a page of words and for a page the template does not have."""
+    manifest = ROOT / "template" / "manifest.txt"
+    try:
+        stamp = manifest.stat().st_mtime_ns
+    except OSError:
+        return None
+    if _FORMS.get("stamp") != stamp:
+        from .template import load_manifest
+        _FORMS.clear()
+        _FORMS["stamp"] = stamp
+        for page in load_manifest(manifest):
+            if page.part != "words" and len(page.rows) > 1:
+                _FORMS[page.id] = [(int(r.step), float(r.asc + r.desc)) for r in page.rows]
+    return _FORMS.get(name)
+
+
+def rows_method(name: str) -> int:
+    """The way the rows of the prepared page ``name`` were found; of a page that is not prepared
+    yet: the way of today."""
+    f = cache_dir() / f"{name}.prep.npz"
+    if not f.exists():
+        return ROWS_NOW
+    z = np.load(f, allow_pickle=False)
+    return int(json.loads(str(z["meta"])).get("rows", 1))
+
+
+def divide_rows(name: str, layer, method: int | None = None):
     """A template page is written on every second line and its rows touch: the ink is divided
     into rows before the blobs are numbered - by the hand cuts of ``harvest/cuts.txt`` first, then
     by a seam between every two rows (``rows.split_rows``).
 
     Returns (ink mask with the cuts and seams opened, rows, band index per pixel, reach, crossed):
     ``reach`` gives, for every ink pixel a seam or a hand cut passes through, how far around it the
-    ink is shared by the blobs that meet there (pixels); ``crossed`` marks the seams' share of it."""
+    ink is shared by the blobs that meet there (pixels); ``crossed`` marks the seams' share of it.
+
+    ``method``: how the rows are found (``ROWS_NOW``); None: as the page was divided before."""
     from .rows import apply_cuts, clear_fold, split_rows
+    form = form_of(name) if (rows_method(name) if method is None else method) >= 2 else None
     rast = layer.amount
     a, ppc = rast.data, rast.ppc
     whole = clear_fold(layer.body, ppc)
@@ -296,13 +340,13 @@ def divide_rows(name: str, layer):
         line = ~apply_cuts(np.ones(body.shape, bool), [cut], rast.u0, rast.v0, ppc) & whole
         reach[line] = np.maximum(reach[line], cut[4] * ppc)
     open_ = apply_cuts(np.ones(body.shape, bool), cuts, rast.u0, rast.v0, ppc)  # the seams may use the cuts
-    body, rows, _, band, crossed = split_rows(body, np.where(open_, a, 0.0) if cuts else a, ppc)
+    body, rows, _, band, crossed = split_rows(body, np.where(open_, a, 0.0) if cuts else a, ppc, form)
     reach[crossed] = np.maximum(reach[crossed], SHARE * ppc)
     return body, rows, band, reach, crossed
 
 
-def _segment(name: str, layer, is_template: bool):
-    """Divide the ink of a layer into numbered blobs.
+def _segment(name: str, layer, is_template: bool, method: int | None = None):
+    """Divide the ink of a layer into numbered blobs.  (``method``: see ``divide_rows``.)
 
     Returns (labels, body_ids, components, v of the row centres, also): ``labels`` gives every
     stroke pixel with its rim the number of its blob, ``body_ids`` only the strokes themselves,
@@ -314,7 +358,7 @@ def _segment(name: str, layer, is_template: bool):
     band = None
     reach = None
     if is_template:
-        body, rows, band, reach, _ = divide_rows(name, layer)
+        body, rows, band, reach, _ = divide_rows(name, layer, method)
     n, lab, stats, cent = cv2.connectedComponentsWithStats(body.astype(np.uint8), connectivity=8)
     peak = np.zeros(n, np.float32)
     np.maximum.at(peak, lab.ravel(), a.ravel())
@@ -617,8 +661,10 @@ def _old_positions(maps_old, maps_new, chunk: int = 512):
     return px, py
 
 
-def prepare(name: str, force: bool = False) -> PagePrep:
-    """Grid, ink layer, blobs and rows of a real page (cached in out/cache)."""
+def prepare(name: str, force: bool = False, rows: int | None = None) -> PagePrep:
+    """Grid, ink layer, blobs and rows of a real page (cached in out/cache).  ``rows``: how the
+    rows of a template page are found (``ROWS_NOW``); None: as the page was divided before, a
+    page that is prepared for the first time the way of today."""
     CACHE = cache_dir()
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / f"{name}.prep.npz"
@@ -689,13 +735,14 @@ def prepare(name: str, force: bool = False) -> PagePrep:
         del light0
     else:
         layer = _extract(name, photo, grid, is_template)
-        labels, body_ids, raw, lines_v, also = _segment(name, layer, is_template)
+        method = rows_method(name) if rows is None else int(rows)
+        labels, body_ids, raw, lines_v, also = _segment(name, layer, is_template, method)
         a = layer.amount.data
         ppc = layer.amount.ppc
         rast_u0, rast_v0 = layer.amount.u0, layer.amount.v0
         frame = (rast_u0, rast_v0, rast_u0 + a.shape[1] / ppc, rast_v0 + a.shape[0] / ppc)
         colour = layer.colour
-        extra = {}
+        extra = {"rows": method} if is_template and method != 1 else {}  # (1: the file as it always was)
     rect = rectify(photo.rgb, grid, frame).data
     Image.fromarray((np.clip(rect, 0, 1) * 255 + 0.5).astype(np.uint8)).save(CACHE / f"{name}.rect.jpg", quality=92)
     return _finish(name, f, is_template, a, labels, body_ids, also, raw, lines_v, colour, rast_u0, rast_v0, ppc, extra)
@@ -727,22 +774,27 @@ def _finish(name: str, f: Path, is_template: bool, a, labels, body_ids, also, ra
                     rast_u0, rast_v0, ppc, also=also)
 
 
-def prepare_again(name: str) -> PagePrep:
+def prepare_again(name: str, anew: bool = False) -> PagePrep:
     """The rows and blobs of a template page made anew after a change of ``harvest/cuts.txt`` -
     from its cached ink layer, without going through the photo again: the grid, the ink and the
     picture of the page are what they were, and finding the grid is half of the time of
     ``prepare``.  (A page without a cached layer, and a page of the first days whose blobs live on
-    another raster, is prepared in full.)"""
+    another raster, is prepared in full.)
+
+    The rows are found the way they were found when the page was prepared - the page must come
+    out the same when nothing changed.  ``anew``: the way of today (``ROWS_NOW``): for a page
+    nothing refers to yet."""
     CACHE = cache_dir()
     f = CACHE / f"{name}.prep.npz"
+    method = ROWS_NOW if anew else rows_method(name)
     if (name not in template_photos() or is_legacy(name) or not (CACHE / f"{name}.layer.npz").exists()
             or not (CACHE / f"{name}.rect.jpg").exists()):
-        return prepare(name, force=True)
+        return prepare(name, force=True, rows=method)
     layer = _extract(name, None, None, True)
-    labels, body_ids, raw, lines_v, also = _segment(name, layer, True)
+    labels, body_ids, raw, lines_v, also = _segment(name, layer, True, method)
     rast = layer.amount
     return _finish(name, f, True, rast.data, labels, body_ids, also, raw, lines_v, layer.colour, rast.u0, rast.v0,
-                   rast.ppc, {})
+                   rast.ppc, {"rows": method} if method != 1 else {})
 
 
 # Blobs used by the alignment that may lose their number in the extraction under way without it

@@ -274,6 +274,48 @@ def test_the_rows_tab_picks_what_has_no_ink_lets_go_and_cuts(app):
     assert "touches no ink" in win.status.cget("text") and len(fixing.ink_cuts(place, "W2")) == 1 and not tab.dividing
 
 
+def test_a_row_that_was_left_out_is_used_again_with_the_same_button(app):
+    """The button that leaves a row out says "Use this row again" on a row that is left out, and
+    takes the user's word back (a stranger found no way to get such a row back)."""
+    import time
+    from handwriter import gui_review
+    place = libraries.create("Anna")
+    inkpage.make(place)
+    making.analyse(place, "W2")
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(2)
+    win.top.update()
+    tab = win.rows_tab
+    tab.only.set(False)
+    tab.go_to("W2", 2)
+    win.top.update()
+
+    def done():
+        end = time.time() + 60
+        while win.busy and time.time() < end:
+            win.top.update()
+            time.sleep(0.02)
+        win.top.update()
+        assert not win.busy
+    assert tab.line == 2 and tab.out_button.cget("text") == gui_review.LEAVE_OUT
+    wanted = tab.rows.item("2", "values")[0]
+    tab.out_or_back()
+    done()
+    assert making.said(place, "W2")[2] == making.SKIP and tab.rows.item("2", "values")[0] == "(left out)"
+    assert tab.line == 2 and tab.out_button.cget("text") == gui_review.USE_AGAIN
+    tab.rows.selection_set("1")  # (another row: it can be left out)
+    win.top.update()
+    assert tab.out_button.cget("text") == gui_review.LEAVE_OUT
+    tab.rows.selection_set("2")
+    win.top.update()
+    assert tab.out_button.cget("text") == gui_review.USE_AGAIN
+    tab.out_or_back()
+    done()
+    assert making.said(place, "W2").get(2) != making.SKIP and tab.rows.item("2", "values")[0] == wanted
+    assert tab.out_button.cget("text") == gui_review.LEAVE_OUT
+
+
 def test_the_letter_editor_moves_a_cut_and_remembers_it(app):
     """"An editor for letter cuts inside words" (user, 2026-12-03): the word large, its letters in
     colours, a line dragged with the mouse; what is saved stands in the library's wordcuts.txt,

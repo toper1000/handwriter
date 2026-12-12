@@ -6,16 +6,19 @@ import functools
 import cv2
 import numpy as np
 
+from handwriter.grid import detect_grid
 from handwriter.page import analyze_page
 
 CELL = 48  # pixels of a square in the drawn photo
 
 
-def drawn_page(faded: float = 0.0, seed: int = 1) -> tuple[np.ndarray, float]:
+def drawn_page(faded: float = 0.0, seed: int = 1, weak_top: float = 0.0) -> tuple[np.ndarray, float]:
     """A photo of a right-hand notebook page on a desk - the fold on its left with the edges of
     the other pages beside it, the red margin line on its right - and how many cells lie between
     the fold and the margin line.  ``faded``: so many cells beside the fold are bare, brighter
-    paper: the page rises into the fold there and its squares cannot be seen."""
+    paper: the page rises into the fold there and its squares cannot be seen.  ``weak_top``: in
+    so many cells under the top edge the printed lines show a third as much as elsewhere (the
+    light falls on the top of the page)."""
     rng = np.random.default_rng(seed)
     h, w = 2100, 1700
     img = np.full((h, w, 3), 95.0, np.float32)  # the desk
@@ -35,6 +38,9 @@ def drawn_page(faded: float = 0.0, seed: int = 1) -> tuple[np.ndarray, float]:
         img[y:y + 2, bare:x_edge] = line
     margin = first + 27 * CELL
     img[y_top:y_bot, margin:margin + 2] = np.array([228.0, 150.0, 150.0], np.float32)
+    if weak_top:
+        y_weak = y_top + int(weak_top * CELL)
+        img[y_top:y_weak, x_fold:x_edge] = 232.0 - 0.33 * (232.0 - img[y_top:y_weak, x_fold:x_edge])
     img[y_top - 6:y_bot + 8, x_fold - 10:x_fold] = 55.0  # the crease of the fold
     img += rng.normal(0, 1.5, img.shape).astype(np.float32)
     img = cv2.GaussianBlur(img, (0, 0), 0.8)
@@ -76,3 +82,23 @@ def test_where_the_squares_fade_before_the_fold_the_cells_are_as_wide_as_the_oth
             wide = np.diff(x) / (0.5 * CELL)  # half cells, in drawn half cells
             widest, narrowest = max(widest, float(wide.max())), min(narrowest, float(wide.min()))
         assert 0.92 < narrowest and widest < 1.08, f"squares faded {faded} cells before the fold: cells beside it {narrowest:.2f} .. {widest:.2f} times as wide as drawn"
+
+
+def test_a_written_template_page_begins_at_the_edge_of_its_paper_also_where_its_lines_show_weakly():
+    """The top of a page is where its printed lines stop showing clearly.  On a photo that is
+    brighter at the top they show a third as much there: a stranger's page of the template
+    "began" five cells under its edge, and its code and its first row were not on the prepared
+    page at all.  For a written page of the template (``sheet``) the page goes on as far as the
+    lines show at all; for a page to write on nothing changes."""
+    whole, _ = analysed(0.0)
+    photo, _ = drawn_page(weak_top=5.0)
+    grid = detect_grid(photo)
+    blank = analyze_page(photo, grid, with_ink=False)
+    sheet = analyze_page(photo, grid, with_ink=False, sheet=True)
+    assert blank.top > whole.top + 4.0  # (as before: the page begins where its lines show clearly)
+    assert abs(sheet.top - whole.top) < 0.3, f"top at {sheet.top:.2f}, the edge of the paper at {whole.top:.2f}"
+    assert (sheet.left, sheet.right, sheet.bottom) == (blank.left, blank.right, blank.bottom)
+    # a page whose lines show all over is the same page either way
+    flat, _ = drawn_page()
+    again = analyze_page(flat, whole.grid, with_ink=False, sheet=True)
+    assert (again.top, again.bottom, again.left, again.right) == (whole.top, whole.bottom, whole.left, whole.right)

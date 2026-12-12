@@ -76,7 +76,13 @@ def _edge(profile: np.ndarray, inside_from: int, direction: int, plateau: float)
     return j + direction * float(np.clip(frac, 0, 1)) + 0.5
 
 
-def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = True, _straight: bool = False) -> PageGeom:
+def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = True, _straight: bool = False,
+                 sheet: bool = False) -> PageGeom:
+    """Where the page lies in the photo and where it may be written on.
+
+    ``sheet``: the photo of a WRITTEN page of the template (``harvest._extract``): its top and
+    bottom are looked for further out than the printed lines show clearly (``further``).
+    Nothing else differs, and for a page to write on nothing at all."""
     grid = grid or detect_grid(rgb)
     lin = srgb_to_linear(rgb)
     paper = paper_level(lin)
@@ -207,9 +213,29 @@ def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = Tru
         dd = np.diff(lum_u)[lo:hi] * (-direction)  # (the step itself, as in ``snap``)
         return lo + int(np.argmax(dd)) + 1.0 if len(dd) else x
 
+    def further(i: int, direction: int) -> int:
+        """A written page of the template: the page goes on as far as its printed lines show at
+        all.  The top and the bottom are where the vertical lines stop showing - less than 40 %
+        of what they show in the middle of the page, for half a cell (``span``).  Under uneven
+        light they show less towards one end: on a stranger's photo, brighter at the top, 30 to
+        48 % for the five cells under the top edge, and for one whole cell less than 40 - the
+        page "began" under its code and under the first row of writing, which were not on the
+        prepared page at all.  Here the page goes on while the lines show a fifth of that and
+        the paper is as bright as paper; where it ends, ``snap`` finds the edge of the sheet.
+        (Beside the page - the desk, a keyboard - the lines show nothing, or less than nothing.)"""
+        plateau = float(np.median(vv_full[h // 3: 2 * h // 3]))
+        j, miss = int(i), 0
+        while 0 < j < h - 1 and miss < 0.5 * LOW:
+            j += direction
+            seen = vv_full[j] > 0.2 * plateau and lum_v[j] > 0.7 * paper_lum
+            miss = 0 if seen else miss + 1
+        return j - direction * miss
+
     xl, xr = crease(xl, -1), crease(xr, +1)
     xl_seen, xr_seen = xl, xr  # (where the squares of the page end)
     xl, xr = beyond(xl, -1), beyond(xr, +1)
+    if sheet:
+        ra, rb = further(ra, -1), further(rb - 1, +1) + 1
     yt, yb = snap(ra, lum_v, -1), snap(rb, lum_v, +1)
     left, right = u0 + xl / LOW, u0 + xr / LOW
     top, bottom = v0 + yt / LOW, v0 + yb / LOW
@@ -269,7 +295,7 @@ def analyze_page(rgb: np.ndarray, grid: Grid | None = None, with_ink: bool = Tru
         else:
             mended = straighten(grid, "right", right, u0 + xr_seen / LOW, top, bottom)
         if mended:
-            return analyze_page(rgb, grid, with_ink, _straight=True)
+            return analyze_page(rgb, grid, with_ink, _straight=True, sheet=sheet)
 
     # Where the writer starts and stops, measured on his pages (13 pages, two notebooks):
     # on left-hand pages his lines start 1.1-1.3 cells after the margin line and the longest end
