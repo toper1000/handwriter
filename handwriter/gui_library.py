@@ -529,6 +529,13 @@ class LibraryWindow:
         self.pending += n
         self._about()
 
+    def applied(self) -> None:
+        """A correction was put into the built library itself (``fixing.apply_cuts``): the main
+        window, if it writes with this library, loads it anew for its next render."""
+        current = places.find()
+        if current is not None and self.place is not None and current.root == self.place.root:
+            self.app.library_changed()
+
     def _tab_changed(self) -> None:
         tab = self.tabs.index("current")
         if tab == 2:
@@ -555,23 +562,68 @@ def inspect_dialog(app, hit) -> None:
     ttk.Label(body, text=o.title[:1].upper() + o.title[1:], font=("Segoe UI", 11, "bold")).pack(anchor="w")
     ttk.Label(body, text=(o.note + ("  " if o.note else "") + f"(line {hit.src_line} of the solution)").strip(),
               foreground="#444").pack(anchor="w")
-    # (on a low screen the picture is smaller: the rows of buttons under it must be on the screen)
-    tall = max(80, min(260, top.winfo_screenheight() - 480))
-    img = review.glyph_picture(g, min(2.0, 700 / max(g.a.shape[1] + 20, 1), tall / max(g.a.shape[0] + 20, 1)))
-    top._img = ImageTk.PhotoImage(img)
-    ttk.Label(body, image=top._img, relief="solid", borderwidth=1).pack(anchor="w", pady=8)
+    # (on a low screen the picture is smaller: the rows of buttons under it must be on the screen,
+    # and the three lines that may be said under them after a cut was saved)
+    tall = max(80, min(260, top.winfo_screenheight() - 510))
+    scale = min(2.0, 700 / max(g.a.shape[1] + 20, 1), tall / max(g.a.shape[0] + 20, 1))
+    top._img = ImageTk.PhotoImage(review.glyph_picture(g, scale))
+    shown = ttk.Label(body, image=top._img, relief="solid", borderwidth=1)
+    shown.pack(anchor="w", pady=8)
     said = ttk.Label(body, text="", foreground="#1a7a1a", wraplength=700, justify="left")
 
     def tell(text: str) -> None:
         said.configure(text=text)
 
+    saved: dict[str, list[int]] = {}  # written word -> the cuts saved for it while this window is open
+    waiting: set[str] = set()  # ... those of them that only Build library puts into the library
+
+    def after_letters(s) -> None:
+        """The letters of a piece's word were saved in their editor: the word is shown as the next
+        render writes it (same seed) - at once, nobody has to render the page for one word."""
+        if not top.winfo_exists():
+            return
+        win = getattr(app, "library_window", None)
+        lib = win.lib if win is not None and win.alive() and win.place is not None and win.place.root == place.root else None
+        if s.back:
+            saved.pop(s.origin, None)
+        elif s.cuts is not None:
+            saved[s.origin] = list(s.cuts)
+        if s.applied is False:
+            waiting.add(s.origin)
+        elif s.applied:
+            waiting.discard(s.origin)
+        build = "Libraries... > Build library (a minute or two), then render again."
+        if lib is None or (s.back and not s.applied):
+            # (cuts taken back that only a build can take back: how the program then cuts the word, the build says)
+            tell(("Your cuts were taken back. " if s.back else "Saved. ")
+                 + ("It counts after the library is built again: " + build if s.origin in waiting else "Render again to see the word."))
+            return
+        struck = {origin: fixing.struck(place, origin) for _, _, origin, _, _ in o.pieces}
+        tell("One moment ...")
+        top.update_idletasks()
+        res = review.word_again(lib, g, saved, struck)
+        when = "  The new cuts are not in the library yet: " + build if waiting else ""
+        if res.glyph is None:
+            tell(res.note[:1].upper() + res.note[1:] + when)
+            return
+        top._img = ImageTk.PhotoImage(review.glyph_picture(res.glyph, scale))
+        shown.configure(image=top._img)
+        if s.ticks:
+            # (a letter that is - or is no longer - kept out of other words: other pieces are there
+            # to choose from, for this word and for the words before it on the page)
+            tell("Saved. Letters you keep out of other words (or let back in) can change which pieces the words of "
+                 "the page are written from: render again to see." + when)
+            return
+        tell(("Above: the word as the next render writes it, with the same seed." if not when else
+              "Above: the word as it will be written with the new cuts.") + when)
+
     if place is None:
         ttk.Label(body, text="There is no library to correct.").pack(anchor="w")
     elif o.kind == "assembled":
-        ttk.Label(body, text="It was put together from these pieces. If one of them looks wrong - a letter that is not\n"
-                             "really that letter, a stroke of a neighbour hanging on - forbid its letters: they are no\n"
-                             "longer taken for other words (the written word itself is still used whole). Or open\n"
-                             "the word the piece comes from (Its letters...) and move the place where it is cut.",
+        ttk.Label(body, text="It was put together from these pieces. If one of them looks wrong - a letter that is not really that\n"
+                             "letter, a stroke of a neighbour hanging on - forbid its letters: they are no longer taken for other\n"
+                             "words (the written word itself is still used whole). Or open the word the piece comes from (Its\n"
+                             "letters...) and move the place where it is cut: after Save the word is shown here as it will be written.",
                   justify="left").pack(anchor="w")
         grid = ttk.Frame(body)
         grid.pack(anchor="w", pady=6)
@@ -588,10 +640,15 @@ def inspect_dialog(app, hit) -> None:
             def letters(origin=origin, word=word) -> None:
                 # the written word the piece comes from, in the editor of its letters (where it is cut)
                 from types import SimpleNamespace
-                tab = open_window(app).glyphs_tab
+                win = open_window(app)
+                if win.place is None or win.place.root != place.root:
+                    # (the page was written with ``place``: a word of the same name in another library is another word)
+                    tell(f"The window Libraries shows another library: pick \"{place.name}\" there, then press this again.")
+                    return
+                tab = win.glyphs_tab
                 tab.go_to(SimpleNamespace(label="word", text=word, origin=origin))
                 if tab.glyph is not None and tab.glyph.origin == origin:
-                    tab.letters()
+                    tab.letters(after=after_letters)
             ttk.Button(grid, text="Its letters...", command=letters).grid(row=r, column=3, sticky="e", padx=(6, 0), pady=1)
     elif o.kind in ("written", "symbol"):
         page = o.origin.split("/")[0]

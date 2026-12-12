@@ -121,7 +121,10 @@ def test_every_word_is_cut_between_all_its_letters(lib):
                 continue
             assert len(g.cuts) == n - 1, (g.text, g.origin)
             assert all(b > a for a, b in zip(g.cuts, g.cuts[1:])), (g.text, g.origin, g.cuts)
-            assert len(g.meta.get("fit") or []) == n
+            if "fit" in g.meta or not g.meta.get("seen"):
+                # (a word whose cuts were moved in the window: how well its letters fit their kind
+                # at the new cuts the next build says - ``fixing.apply_cuts``)
+                assert len(g.meta.get("fit") or []) == n
             cut += 1
     assert total == 0 or cut >= 0.95 * total
 
@@ -747,3 +750,66 @@ def test_the_letters_of_the_library_are_letters(lib):
         crumbs += [(ch, s.text, k, s.g.origin) for a, t, s, k in rows if a < 0.33 * usual]
     assert not crumbs, crumbs
     assert len(outliers(table)) <= 30  # (what is listed has been looked at: his writing, kept)
+
+
+def test_a_cut_moved_in_the_window_changes_the_ink_never_the_choice(lib):
+    """A user mended the cut of a piece he saw in a badly written word, rendered the page again
+    with the same seed - and the word was written from OTHER pieces, often other words of the page
+    too (of 25 cuts moved 6 to 14 px in this library: the mended piece was gone in 10, other words
+    changed in 9).  The pieces of a word are the cheapest way to cover its letters, and the price
+    was measured on the written word as it is cut.  Now a word whose cuts were moved in the window
+    is read by the planner as it was cut before (``wordsynth.as_seen``, ``Source.seen``), its ink
+    is taken as it is cut now, and chance decides what it decided before (``WordSynth._write``).
+    And the window can show the word as the next render writes it (``wordsynth.again``)."""
+    import copy
+
+    from handwriter import review
+    from handwriter.wordsynth import Source, again
+    words = "кіт зошит п'ять м'яч Тільки-но щойно їжак підпису сторінку".split()
+    a = synth(lib, 7)
+    if len(a.sources) < 100:
+        pytest.skip("the word pages of the template are not in the library")
+    A = [a.make(w)[0] for w in words]
+    next_a = float(a.rng.random())
+    assert all(g is not None for g in A)
+    chance = [d[0] for g in A for d in g.meta["chance"]]
+    assert "gap" in chance and "apos" in chance and "usual" in chance  # (what chance decides is kept with the word)
+    for g in A:  # nothing moved: the word put together again is the word, array for array
+        assert np.array_equal(again(lib, g).a, g.a), g.text
+    # one cut in each of three written words, at an end of a piece that was taken from it
+    by = {s.g.origin: s for s in a.sources}
+    edits: dict[str, list[int]] = {}
+    for g in A:
+        for _, origin, k0, k1 in g.meta["units"]:
+            s = by[origin]
+            if origin in edits or len(edits) == 3 or (k0 == 0 and k1 == s.n):
+                continue
+            c = k0 - 1 if k0 > 0 else k1 - 1
+            cuts = list(s.g.cuts)
+            lo, hi = review.letters_picture(s.g, cuts, 1.0).limits(c, cuts)
+            cuts[c] = int(np.clip(cuts[c] + (10 if len(edits) % 2 else -10), lo, hi))
+            if cuts != list(s.g.cuts):
+                edits[origin] = cuts
+    assert len(edits) == 3
+    b = synth(lib, 7)
+    b.sources = list(b.sources)
+    for origin, cuts in edits.items():
+        s = by[origin]
+        g = copy.copy(s.g)  # the written word as ``fixing.apply_cuts`` leaves it in the library
+        g.cuts, g.meta = cuts, {k: v for k, v in s.g.meta.items() if k not in ("fit", "starved")}
+        now = Source(g, s.index)
+        now.load()
+        assert now.ok
+        now.seen = s  # ... and as it was cut before: what ``WordSynth`` makes of its ``meta["seen"]``
+        b.sources[s.index] = now
+    B = [b.make(w)[0] for w in words]
+    assert [g.meta["units"] for g in B] == [g.meta["units"] for g in A]  # every word from the pieces it had
+    assert float(b.rng.random()) == next_a  # ... and the random generator where it was: the page around them is the same
+    changed = 0
+    for g0, g1 in zip(A, B):
+        if any(u[1] in edits for u in g0.meta["units"]):
+            changed += not np.array_equal(g0.a, g1.a)
+            assert np.array_equal(again(lib, g0, edits).a, g1.a), g0.text  # what the window shows is what is written
+        else:
+            assert np.array_equal(g0.a, g1.a), g0.text
+    assert changed >= 2

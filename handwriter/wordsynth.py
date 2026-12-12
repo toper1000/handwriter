@@ -19,6 +19,7 @@ swings under the previous letter stays with the ``у``.  Everything is real ink;
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 
 import cv2
@@ -116,6 +117,34 @@ def _runs(col: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.where(d == 1)[0].tolist(), np.where(d == -1)[0].tolist()))
 
 
+def as_seen(g: Glyph) -> Glyph | None:
+    """The written word ``g`` as it was cut before a cut of it was moved in the window - or None
+    for a word nobody moved a cut of (every word, until somebody does).
+
+    A CUT MOVED IN THE WINDOW CHANGES THE INK, NEVER THE CHOICE.  Which pieces a word is put
+    together from is the cheapest way to cover its letters, and what a piece and a seam cost is
+    measured on the written word as it is cut: the kind of every boundary, the stroke that
+    crosses it, how well a letter matches its kind, how dark it is, which letters have ink of
+    their own.  So a user who mended the cut of a piece he saw in a rendered word, and rendered
+    the page again with the same seed, often got that word from OTHER pieces - and other words
+    of the page with it (of 25 cuts moved 6 to 14 px: the mended piece was gone in 10, other
+    words changed in 9): he could not see what he had done.  A library therefore keeps, with
+    such a word, the cuts it had until then (``meta["seen"]``: cuts, fit, letters without ink
+    - ``wordcut.cut_words``, ``fixing.apply_cuts``).  The planner reads the word through them
+    (``Source.seen``), ``assemble`` takes the ink by the cuts as they are."""
+    seen = (g.meta or {}).get("seen")
+    if not seen or seen.get("cuts") is None:
+        return None
+    was = copy.copy(g)
+    was.cuts = [int(c) for c in seen["cuts"]]
+    was.meta = {k: v for k, v in g.meta.items() if k not in ("seen", "fit", "starved", "cuts")}
+    was.meta["cuts"] = "hand"
+    if seen.get("fit") is not None:
+        was.meta["fit"] = list(seen["fit"])
+    was.meta["starved"] = [int(k) for k in seen.get("starved") or []]
+    return was
+
+
 @dataclass
 class Boundary:
     """The place between two neighbouring letters of a harvested word."""
@@ -162,6 +191,7 @@ class Source:
         self.apos = {k for k in range(1, self.n) if idx[k] - idx[k - 1] > 1}  # apostrophe before character k
         self.fit = list(g.meta.get("fit") or [1.0] * self.n)
         self.ok = len(g.cuts) == self.n - 1 and g.meta.get("cuts") != "bad"
+        self.seen: Source = self  # the word as the planner reads it: itself, or as it was cut before (``as_seen``)
         self.up = None
         self._labels = None
         self._hang = None
@@ -1199,6 +1229,12 @@ class Unit:
     k1: int
 
     @property
+    def seen(self) -> "Unit":
+        """The piece as the planner reads it (``as_seen``): itself, unless a cut of its word was moved."""
+        was = self.src.seen
+        return self if was is self.src else Unit(was, self.k0, self.k1)
+
+    @property
     def left(self) -> Boundary | None:
         """How the piece begins: a boundary inside the source word, the stroke the word begins with, or None."""
         return self.src.bounds[self.k0]
@@ -1270,14 +1306,24 @@ class WordSynth:
                 if s.ok:
                     s.index = len(self.sources)
                     self.sources.append(s)
+                    was = as_seen(g)
+                    if was is not None:  # (a cut of this word was moved in the window)
+                        t = Source(was, s.index)
+                        if t.ok:
+                            t.load()
+                        if t.ok:
+                            s.seen = t
         self.index: dict[str, list[tuple[int, int]]] = {}
         for s in self.sources:
             for k, ch in enumerate(s.chars):
-                if k not in s.bad:
+                if k not in s.seen.bad:
                     self.index.setdefault(ch, []).append((s.index, k))
         self.letters = {ch: len(v) for ch, v in self.index.items()}
         self.symbols = None  # Synth (not used for words any more; kept for the pipeline)
         self._apos: list[tuple[np.ndarray, float]] | None = None
+        self._apos_from: list[tuple[str, int]] = []  # ... and where each comes from: (written word, its boundary)
+        self._taken: list | None = None  # while a word is put together: what chance decides, in order (``assemble``)
+        self._again: list | None = None  # ... and what it decided when the word was put together before
         self._over_cache: dict[tuple[int, int, str], float] = {}
         self.used: dict[tuple[int, int], int] = {}  # how often every source letter has been written already
         self.banned: set[tuple[int, int, int, int]] = set()  # pairs of pieces that came out on top of each other
@@ -1289,7 +1335,7 @@ class WordSynth:
         before: dict[str, list[float]] = {}
         self.pair_gaps: dict[tuple[str, str], list[float]] = {}
         self.lift_gaps: list[float] = []
-        for s in self.sources:
+        for s in (r.seen for r in self.sources):
             for k in range(1, s.n):
                 a, b = s.chars[k - 1].lower(), s.chars[k].lower()
                 if k in s.apos or "-" in (a, b):
@@ -1303,7 +1349,7 @@ class WordSynth:
                 if bd.kind == "lift" and 0 <= bd.xb - bd.xa < 0.6 * XH:
                     self.pair_gaps.setdefault((a, b), []).append(float(bd.xb - bd.xa))
                     self.lift_gaps.append(float(bd.xb - bd.xa))
-        darks = [d for s in self.sources for d in s.dark if d > 0]
+        darks = [d for s in self.sources for d in s.seen.dark if d > 0]
         self.dark_ref = float(np.median(darks)) if darks else 1.5
         self.p_after = {c: v[0] / v[1] for c, v in after.items()}
         self.p_before = {c: v[0] / v[1] for c, v in before.items()}
@@ -1321,6 +1367,7 @@ class WordSynth:
 
     # ---- search ----------------------------------------------------------------------------
     def _unit_cost(self, u: Unit, i: int, j: int, n: int) -> float:
+        u = u.seen
         s = u.src
         c = 0.35 + 0.3 * (1.0 - min(s.g.quality, 1.0)) + (0.7 if s.g.source != "template" else 0.0)
         if s.g.meta.get("sharp", 1.0) < 0.19:
@@ -1389,6 +1436,7 @@ class WordSynth:
 
     def _seam_cost(self, p: Unit, u: Unit, apos: bool, a: str, b: str) -> float:
         """How unnatural it is to let unit ``u`` follow unit ``p`` (``a``, ``b``: the two letters that meet)."""
+        p, u = p.seen, u.seen
         A, B = p.right, u.left
         lk = A.kind if A is not None else "lift"
         rk = B.kind if B is not None else "lift"
@@ -1506,13 +1554,14 @@ class WordSynth:
             singles: list[Unit] = []
             for si, k in self.index.get(chars[i], ()):
                 s = self.sources[si]
-                if any(s.g is a for a in skip) or k in s.tied:
+                was = s.seen  # (what may be taken of a word is what could be taken before a cut of it was moved)
+                if any(s.g is a for a in skip) or k in was.tied:
                     continue
                 L = 0
-                while i + L < n and k + L < s.n and s.chars[k + L] == chars[i + L] and (k + L) not in s.bad \
+                while i + L < n and k + L < s.n and s.chars[k + L] == chars[i + L] and (k + L) not in was.bad \
                         and (L == 0 or ((k + L) in s.apos) == ((i + L) in apos)):
                     L += 1
-                    if (k + L) in s.tied:
+                    if (k + L) in was.tied:
                         continue  # the word is not taken apart here: a longer piece or none
                     if L == 1:
                         singles.append(Unit(s, k, k + 1))
@@ -1552,17 +1601,45 @@ class WordSynth:
     def _gap(self, a: str, b: str) -> float:
         """The distance the writer leaves between these two letters when he lifts the pen between them."""
         vals = self.pair_gaps.get((a, b), [])
-        if len(vals) >= 2:
-            g = float(np.median(vals)) + float(self.rng.normal(0, 1.5))
+        if self._again is not None:
+            # a word put together AGAIN: the gap of the first time - or, where there was none then,
+            # the usual one; the generator is not asked
+            g = self._chance_again("gap", a, b)
+            if g is None:
+                g = next((float(d[3]) for d in self._again if d[0] == "usual" and list(d[1:3]) == [a, b]), None)
+            if g is None:
+                g = self._usual_gap(a, b)
         else:
-            g = float(np.quantile(np.sort(np.asarray(self.lift_gaps)), float(self.rng.uniform(0.35, 0.65))))
+            if len(vals) >= 2:
+                g = float(np.median(vals)) + float(self.rng.normal(0, 1.5))
+            else:
+                g = float(np.quantile(np.sort(np.asarray(self.lift_gaps)), float(self.rng.uniform(0.35, 0.65))))
+            g = float(np.clip(g, 1.0, 0.35 * XH))
+        if self._taken is not None:
+            self._taken.append(["gap", a, b, g])
+        return g
+
+    def _usual_gap(self, a: str, b: str) -> float:
+        """``_gap`` without chance: the middle of what he leaves between these two letters."""
+        vals = self.pair_gaps.get((a, b), [])
+        g = float(np.median(vals)) if len(vals) >= 2 else float(np.quantile(np.sort(np.asarray(self.lift_gaps)), 0.5))
         return float(np.clip(g, 1.0, 0.35 * XH))
+
+    def _chance_again(self, kind: str, *key):
+        """What chance decided of this kind (for these two letters) when the word was put together
+        before - each decision is handed out once -, or None."""
+        for i, d in enumerate(self._again):
+            if d[0] == kind and (kind != "gap" or list(d[1:3]) == list(key)):
+                del self._again[i]
+                return float(d[3]) if kind == "gap" else (str(d[1]), int(d[2]))
+        return None
 
     def _apostrophe(self) -> tuple[np.ndarray, float] | None:
         """(ink of an apostrophe the writer wrote, height of its lowest ink above the baseline)."""
         if self._apos is None:
             self._apos = []
-            for s in self.sources:
+            self._apos_from = []
+            for s in (r.seen for r in self.sources):
                 if not s.apos_mark:
                     continue
                 lab = s.labels()
@@ -1573,9 +1650,17 @@ class WordSynth:
                     crop = np.where(lab[ys.min():ys.max() + 1, xs.min():xs.max() + 1] == -2 - k,
                                     s.up[ys.min():ys.max() + 1, xs.min():xs.max() + 1], 0.0).astype(np.float32)
                     self._apos.append((crop, float(s.base_at(xs.mean()) - ys.max())))
+                    self._apos_from.append((s.g.origin, int(k)))
         if not self._apos:
             return None
-        return self._apos[int(self.rng.integers(len(self._apos)))]
+        if self._again is not None:  # (a word put together again: the mark of the first time; see ``_gap``)
+            name = self._chance_again("apos")
+            i = self._apos_from.index(name) if name in self._apos_from else len(self._apos) // 2
+        else:
+            i = int(self.rng.integers(len(self._apos)))
+        if self._taken is not None:
+            self._taken.append(["apos", *self._apos_from[i]])
+        return self._apos[i]
 
     @staticmethod
     def _match(a: Boundary, b: Boundary, low: bool = False) -> tuple[int, int, float]:
@@ -2305,7 +2390,39 @@ class WordSynth:
         mapx, mapy = np.meshgrid(xs, np.arange(h, dtype=np.float32))
         return cv2.remap(img, mapx, mapy - f[None, :], cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
-    def assemble(self, units: list[Unit], apos: set[int]) -> Glyph:
+    def assemble(self, units: list[Unit], apos: set[int], chance: list | None = None) -> Glyph:
+        """The word written with these pieces.  What chance decides on the way - how far apart two
+        letters stand where the pen is lifted, which apostrophe is taken - is kept with the word
+        (``meta["chance"]``).  ``chance``: the word is put together AGAIN: chance decides what it
+        decided then, and the random generator is not touched.  Where two pieces now stand apart
+        that were joined then (a cut was moved: a boundary is another kind) there is nothing it
+        decided: the usual room between those two letters is taken, kept with the word as well
+        (``["usual", a, b, room]``, one for every place where two pieces meet)."""
+        self._taken, self._again = [], (None if chance is None else [list(d) for d in chance])
+        try:
+            g = self._assemble(units, apos)
+            usual = [d for d in self._again if d[0] == "usual"] if chance is not None else []
+            if not usual:
+                meet = [(p.src.chars[p.k1 - 1].lower(), u.src.chars[u.k0].lower()) for p, u in zip(units, units[1:])]
+                usual = [["usual", a, b, self._usual_gap(a, b)] for a, b in meet]
+            g.meta["chance"] = self._taken + usual
+            return g
+        finally:
+            self._taken = self._again = None
+
+    def _write(self, units: list[Unit], apos: set[int]) -> Glyph:
+        """``assemble`` for the word in hand.  With a piece of a written word whose cuts were
+        moved in the window it is put together twice: first as it was before (``as_seen``) -
+        the generator is used exactly as it was used then, and whatever happened then happens
+        again (two pieces that came to lie on each other are still not put side by side) -, then
+        with the ink as it is cut now and with the gaps of the first.  So the page around the
+        word is the page of before."""
+        if all(u.src.seen is u.src for u in units):
+            return self.assemble(units, apos)
+        before = self.assemble([u.seen for u in units], apos)
+        return self.assemble(units, apos, chance=before.meta["chance"])
+
+    def _assemble(self, units: list[Unit], apos: set[int]) -> Glyph:
         m = len(units)
         pos = np.cumsum([0] + [u.k1 - u.k0 for u in units])  # index of each unit's first character in the word
         seams = [self._seam(units[t - 1], units[t], int(pos[t]) in apos,
@@ -2839,7 +2956,7 @@ class WordSynth:
             if units is None:
                 return None, ["no way to assemble the word"]
             try:
-                g = self.assemble(units, apos)
+                g = self._write(units, apos)
                 break
             except MissingMark as e:
                 return None, [f"the {e} of the word cannot be written"]
@@ -2849,6 +2966,7 @@ class WordSynth:
                 # the letters of that piece are not used again; another way is looked for
                 u = e.unit
                 u.src.bad.update(range(u.k0, u.k1))
+                u.src.seen.bad.update(range(u.k0, u.k1))  # (the planner reads the word as it was: ``as_seen``)
                 for k in range(u.k0, u.k1):
                     ch = u.src.chars[k]
                     self.index[ch] = [t for t in self.index.get(ch, []) if t != (u.src.index, k)]
@@ -2889,3 +3007,40 @@ class WordSynth:
         g = self.assemble([Unit(self.sources[si], k, k + 1)], set())
         g.text = ch
         return g
+
+
+def again(lib: Library, word: Glyph, cuts_of: dict[str, list[int]] | None = None) -> Glyph:
+    """The assembled word ``word`` put together once more from the same pieces - the written
+    words named in ``cuts_of`` (name -> cuts) cut THERE: what a render will write once those cuts
+    are in the library (``fixing.apply_cuts`` puts them there the same way: the word as it was
+    cut until now is kept with it).  Chance decides what it decided when the word was made
+    (``assemble``): this is the second half of ``WordSynth._write``.
+    Only the written words the pieces come from are prepared (and those with an apostrophe, if
+    the word has one): a moment's work.  Raises ``LostLetter`` / ``Collision`` / ``MissingMark``
+    where ``assemble`` does, ``KeyError`` when a piece's word is no longer there to be taken apart."""
+    cuts_of = cuts_of or {}
+    units = word.meta.get("units") or []
+    by = {g.origin: g for gs in lib.words.values() for g in gs if not g.meta.get("assembled")}
+    names = [origin for _, origin, _, _ in units]
+    if any(ch in APOSTROPHES for ch in word.text):
+        names += [g.origin for g in by.values() if any(ch in APOSTROPHES for ch in g.text)]
+    small = Library()
+    for origin in dict.fromkeys(names):
+        g = copy.copy(by[origin])
+        g.meta = dict(g.meta or {})
+        if origin in cuts_of:
+            if not g.meta.get("seen"):
+                g.meta["seen"] = {"cuts": [int(c) for c in g.cuts], "fit": g.meta.get("fit"),
+                                  "starved": [int(k) for k in g.meta.get("starved") or []]}
+            g.cuts = [int(c) for c in cuts_of[origin]]
+            g.meta = {k: v for k, v in g.meta.items() if k not in ("fit", "starved")}
+            g.meta["cuts"] = "hand"
+        small.words[g.text].append(g)
+    synth = WordSynth(small, np.random.default_rng(0))
+    src = {t.g.origin: t for t in synth.sources}
+    idx = footprint(word.text)
+    apos = {k for k in range(1, len(idx)) if idx[k] - idx[k - 1] > 1}
+    g = synth.assemble([Unit(src[origin], int(k0), int(k1)) for _, origin, k0, k1 in units], apos,
+                       chance=word.meta.get("chance") or [])
+    g.text = word.text
+    return g

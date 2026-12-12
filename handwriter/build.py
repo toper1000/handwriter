@@ -905,6 +905,15 @@ def build_library(pages: list[str] | None = None) -> tuple[Library, list[str]]:
     for name in pages:
         harvest_page(lib, stats, name, log)
     finish(lib, stats)
+    words_into_letters(lib, log)
+    lib.stats.pop("word_ends", None)  # (a statistic of an abandoned rule)
+    return lib, log
+
+
+def words_into_letters(lib: Library, log: list[str]) -> None:
+    """What a build does to the written words once they are harvested: where each is cut into
+    its letters (``wordcut.cut_words``, with what the library's wordcuts.txt says), and which
+    letters must never be taken for another word."""
     from .wordcut import FIT_FLAG, cut_words
     n = cut_words(lib, log=log)
     flagged = sum(1 for gs in lib.words.values() for g in gs if max(g.meta.get("fit") or [0]) >= FIT_FLAG)
@@ -912,13 +921,20 @@ def build_library(pages: list[str] | None = None) -> tuple[Library, list[str]]:
                f"python -m tools.word_sheets --flag)")
     # which ink belongs to which letter: a letter left without ink of its own must never be reused
     # (it would silently drop a letter from a word); found here once, for every later render
-    from .wordsynth import WordSynth
+    from .wordsynth import Source, WordSynth, as_seen
     lost = []
     synth = WordSynth(lib, np.random.default_rng(0))
     for src in synth.sources:
         src.g.meta["starved"] = [int(k) for k in src.starved()]
         lost += [f"{src.text}[{k}]={src.chars[k]} ({src.g.origin})" for k in src.g.meta["starved"]]
+    # ... and the same for a word as it was cut before a cut of it was moved in the window: by
+    # that it is chosen (``wordsynth.as_seen``)
+    for gs in lib.words.values():
+        for g in gs:
+            if g.meta.get("seen"):
+                was = Source(as_seen(g), 0)
+                if was.ok:
+                    was.load()
+                g.meta["seen"]["starved"] = [int(k) for k in was.starved()] if was.ok else []
     log.append(f"letters without ink of their own, or with ink that is not theirs (not reused): {len(lost)}"
                + (": " + ", ".join(lost) if lost else ""))
-    lib.stats.pop("word_ends", None)  # (a statistic of an abandoned rule)
-    return lib, log

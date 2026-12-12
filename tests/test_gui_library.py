@@ -350,7 +350,8 @@ def test_the_letter_editor_moves_a_cut_and_remembers_it(app):
         d._move(SimpleNamespace(x=xm + 3 + step, y=ym))
     d._release(SimpleNamespace(x=xm + 33, y=ym))
     want = [was[0], was[1] + round(30 / d.scale), was[2]]
-    assert d.cuts == want and d.pic.cuts == want and d._cuts_to_save() == want and "Build library" in d.note.cget("text")
+    assert d.cuts == want and d.pic.cuts == want and d._cuts_to_save() == want
+    assert "count from the next render on" in d.note.cget("text")  # (no "Build library" for it: see below)
     # a line cannot be dragged past its neighbour
     d._press(SimpleNamespace(x=d.pic.x_of(d.cuts[0], ym), y=ym))
     d._move(SimpleNamespace(x=d.pic.x_of(d.cuts[2], ym) + 50, y=ym))
@@ -358,11 +359,20 @@ def test_the_letter_editor_moves_a_cut_and_remembers_it(app):
     assert d.cuts[0] == d.cuts[1] - review_min() and d.cuts[1:] == want[1:]
     d.cuts[0] = want[0]
     d.boxes[3].set(True)  # ... and the last letter is not to be reused
+    index = place.library / "index.json"
+    start = index.read_bytes()
+    app.session._lib = "the library the main window had loaded"
     d.save()
     text = (place.harvest / "wordcuts.txt").read_text(encoding="utf-8")
     assert f"W3/L2/0: exact {' '.join(map(str, want))}   # by the user олош" in text and "#was#" not in text
-    assert fixing.struck(place, "W3/L2/0") == {3} and win.pending == 1 and "Build library" in win.status.cget("text")
-    # opened again before the library is built: it shows what was saved, and it can be taken back
+    assert f"#seen# W3/L2/0: {' '.join(map(str, was))}" in text  # (the cuts it had: by those it goes on being chosen)
+    assert fixing.struck(place, "W3/L2/0") == {3}
+    # SAVE PUTS THE CUTS INTO THE BUILT LIBRARY AT ONCE (a user rendered again, saw the old cut and
+    # took the editor for broken): nothing waits for "Build library", the main window loads anew
+    assert win.pending == 0 and "no Build library is needed" in win.status.cget("text")
+    assert fixing.built_word(place, "W3/L2/0")["cuts"] == want and tab.glyph.cuts == want and tab.glyph.meta["seen"]["cuts"] == was
+    assert app.session._lib is None
+    # opened again: it shows what was saved, and it can be taken back
     tab.letters()
     d = tab.letters_dialog
     d.top.withdraw()
@@ -374,12 +384,62 @@ def test_the_letter_editor_moves_a_cut_and_remembers_it(app):
     assert d.drag is None  # (no line is dragged then)
     d.save()
     assert fixing.cuts_by_hand(place)["W3/L2/0"] == [-1] and "W3/L2/0" in fixing.cuts_exact(place)
+    assert tab.glyph.meta["cuts"] == "bad" and tab.glyph.cuts == [] and win.pending == 0
     tab.letters()
     d = tab.letters_dialog
     d.top.withdraw()
     assert d.whole.get() and d._cuts_to_save() is None
     d.take_back()
     assert "W3/L2/0" not in fixing.cuts_by_hand(place) and "taken back" in win.status.cget("text")
+    assert "as it was before" in win.status.cget("text") and win.pending == 0
+    assert tab.glyph.cuts == was and "seen" not in tab.glyph.meta and index.read_bytes() == start  # the library of the beginning
+
+
+def test_cuts_that_only_a_build_can_put_into_the_library_wait_for_it_and_the_window_says_so(app):
+    """A word the library holds no cuts of (it was only written whole): nothing says how its
+    letters would have been chosen, so the cuts the user gives it count from the next build."""
+    import inkwords
+    from handwriter import gui_review
+    from handwriter.wordcut import cut_words
+    place = libraries.create("Anna")
+    places.use(place)
+    (place.harvest / "wordcuts.txt").write_text("W3/L2/0: -1  # only as a whole\n", encoding="utf-8")
+    lib = inkwords.library()
+    cut_words(lib)
+    lib.save(place.library)
+    start = (place.library / "index.json").read_bytes()
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    tab = win.glyphs_tab
+    tab.go_to(SimpleNamespace(label="word", text="олош", origin="W3/L2/0"))
+    told = []
+    tab.letters(after=told.append)
+    d = tab.letters_dialog
+    d.top.withdraw()
+    assert d.whole.get() and not d.at_once
+    d.whole.set(False)
+    d._draw()
+    cuts = d._cuts_to_save()
+    assert cuts is not None and len(cuts) == 3 and "after the next Build library" in d.note.cget("text")
+    d.save()
+    assert win.pending == 1 and gui_review.NEEDS_BUILD in win.status.cget("text")
+    assert (place.library / "index.json").read_bytes() == start and tab.glyph.cuts == []
+    assert len(told) == 1 and told[0].origin == "W3/L2/0" and told[0].cuts == cuts and told[0].applied is False
+    # ... and while a build is running nothing is written into the library beside it
+    tab.go_to(SimpleNamespace(label="word", text="оло", origin="W3/L1/0"))
+    tab.letters()
+    d = tab.letters_dialog
+    d.top.withdraw()
+    assert d.at_once
+    d.cuts[0] += 12
+    win.busy = True
+    try:
+        d._draw()
+        assert "after the next Build library" in d.note.cget("text")
+        d.save()
+    finally:
+        win.busy = False
+    assert win.pending == 2 and (place.library / "index.json").read_bytes() == start
 
 
 def review_min() -> int:
@@ -419,5 +479,87 @@ def test_inspect_leads_to_the_letters_of_the_word_a_piece_comes_from(app):
     assert d.g.origin == "W3/L2/0" and d.chars == list("олош") and win.tabs.index("current") == 3
     assert win.glyphs_tab.kind.get() == "words" and win.glyphs_tab.glyph.origin == "W3/L2/0"
     d.top.destroy()
+    top.destroy()
+
+
+def test_the_word_of_a_rendered_page_is_shown_anew_right_after_its_piece_was_cut_elsewhere(app, monkeypatch):
+    """"When you edit a chunk and press Save in the edit window, the word in the popup ... should
+    update right away and show how the word looks with the edited chunk. That way you don't have
+    to re-render the whole page just to check one word" (user, 2026-12-12).  What it shows is
+    what the next render with the same seed writes."""
+    import inkwords
+    from handwriter import review
+    from handwriter.build import words_into_letters
+    from handwriter.library import Library
+    from handwriter.wordsynth import WordSynth
+    place = libraries.create("Anna")
+    places.use(place)
+    lib = inkwords.library()
+    words_into_letters(lib, [])
+    lib.save(place.library)
+
+    def written() -> object:  # the word as a render with this seed writes it
+        return WordSynth(Library.load(place.library), np.random.default_rng(3)).make("шоло")[0]
+    made = written()
+    assert [tuple(u[1:]) for u in made.meta["units"]] == [("W3/L3/1", 0, 2), ("W3/L1/0", 1, 3)]
+    shown = []  # every assembled word a picture is made of (the tab Glyphs makes pictures of the written ones)
+    picture = review.glyph_picture
+
+    def watched(g, *a, **k):
+        if (g.meta or {}).get("assembled"):
+            shown.append(g)
+        return picture(g, *a, **k)
+    monkeypatch.setattr(review, "glyph_picture", watched)
+    gui_library.inspect_dialog(app, review.Hit(made, (2.0, 5.0, 4.0, 6.0), 3))
+    app.root.update()
+
+    def widgets(w):
+        yield w
+        for c in w.winfo_children():
+            yield from widgets(c)
+    top = next(w for w in app.root.winfo_children() if w.winfo_class() == "Toplevel" and w.title() == "Where this comes from")
+    top.withdraw()
+
+    def said() -> str:
+        return " | ".join(str(w.cget("text")) for w in widgets(top) if w.winfo_class() == "TLabel")
+    assert len(shown) == 1 and shown[0] is made and "after Save the word is shown here" in said().replace("\n", " ")
+    buttons = [w for w in widgets(top) if w.winfo_class() == "TButton" and w.cget("text") == "Its letters..."]
+    buttons[0].invoke()  # «шо» comes from «шолол»
+    win = app.library_window
+    win.top.withdraw()
+    d = win.glyphs_tab.letters_dialog
+    d.top.withdraw()
+    assert d.g.origin == "W3/L3/1"
+    d.cuts[1] += 14  # the cut behind the «о» of the piece
+    d._draw()
+    d.save()
+    app.root.update()
+    again = written()  # (the library on disk has the cut already)
+    assert [u[1:] for u in again.meta["units"]] == [u[1:] for u in made.meta["units"]]  # the same pieces
+    assert len(shown) == 2 and np.array_equal(shown[1].a, again.a) and not np.array_equal(again.a, made.a)
+    assert "as the next render writes it" in said() and "Build library" not in said().split(" | ")[-1]
+    assert win.pending == 0
+    # (the tab Glyphs still shows the word that was asked for: the notebook's "tab changed", which
+    # arrives after the glyph was picked, once put the first word of the list there)
+    assert win.glyphs_tab.glyph.origin == "W3/L3/1"
+    # the cuts taken back: the word is the one of the page again
+    buttons[0].invoke()
+    d = win.glyphs_tab.letters_dialog
+    d.top.withdraw()
+    assert d.g.origin == "W3/L3/1" and d.back_button.instate(["!disabled"])
+    d.take_back()
+    app.root.update()
+    assert len(shown) == 3, said()
+    assert np.array_equal(shown[2].a, made.a) and np.array_equal(written().a, made.a)
+    # a letter of the other piece is not to be reused any more: no picture can say what the
+    # render will write then - the window says it in words and leaves the picture
+    buttons[1].invoke()  # «ло» comes from «оло»
+    d = win.glyphs_tab.letters_dialog
+    d.top.withdraw()
+    assert d.g.origin == "W3/L1/0"
+    d.boxes[2].set(True)
+    d.save()
+    app.root.update()
+    assert len(shown) == 3 and "not reused any more" in said() and "other pieces" in said()
     top.destroy()
 

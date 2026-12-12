@@ -74,7 +74,10 @@ window has everything, and its first tab (*How to*) explains each step where you
    of the library for the same purpose: *Do not use*, *Erase ink*, *Letters...*, *Show its row*.
    *Letters...* shows a written word with every letter's ink in its own colour and the places
    where it is cut as lines you can drag: a word you never wrote is put together from such
-   letters, so a badly cut one shows in other words.
+   letters, so a badly cut one shows in other words. A cut you save counts at once (no *Build
+   library*): the window you came from shows the word as it will now be written, and a page
+   rendered again with the same seed is written from the same pieces, with the letter cut
+   where you put it.
 
 **How good the first result is.** Honestly: the automatic analysis gets most of a page right,
 not all of it. On the author's own pages, analysed with no help, about half of the rows (six
@@ -388,7 +391,8 @@ A word that comes out wrong is usually assembled from a piece that was cut badly
 (and `tools.try_words`) names the pieces; `python -m tools.word_sheets слово` draws the written
 word upright with its cuts and a ruler (`--flag` draws only words in which a letter looks unlike
 the other instances of that letter). In the window the same is done with the mouse: tab *Glyphs*, *words*, the word,
-*Letters...* - drag a line, *Save*, *Build library*. By hand: to move the cuts of a word add a line to
+*Letters...* - drag a line, *Save* (or, from a word of a rendered page: *Inspect*, click the word,
+*Its letters...*). That counts from the next render on. By hand: to move the cuts of a word add a line to
 the library's `harvest/wordcuts.txt` and rebuild:
 
 ```
@@ -401,6 +405,18 @@ was checked this way and its cuts are frozen in that file; a library made in the
 cuts the program finds until you move them in *Letters...*. A line the window writes begins with
 the word `exact`: its cuts stand exactly where you put them and change that word only; the line
 it replaced is kept above it as `#was# ...` and comes back with *Take my cuts back*.)
+
+A cut moved in the window changes the ink that is taken for a letter, never which pieces a word
+is written from. Which pieces are taken depends on how every written word is cut (how well a
+letter matches its other instances, how the stroke runs at the cut), so a mended cut used to make
+the next render pick other pieces - for that word and often for others on the page - and the
+mended one was nowhere to be seen. The window therefore also keeps the cuts the word had before
+(`#seen# ...` above the line): by those it goes on being chosen, with the same seed the same
+pieces are taken, and only the ink is cut at the new place. The other side of it: a piece the
+program avoided because of the old cut stays avoided after the cut is mended. *Take my cuts back*
+removes both lines. Save writes the cut into the built library itself (`library/index.json`);
+only a word that had no cuts there (it was only written whole) waits for *Build library*, and
+the window says so.
 
 ### A word that comes out wrong
 

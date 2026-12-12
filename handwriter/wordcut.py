@@ -23,6 +23,11 @@ The cuts are found when the library is built and stored with the words.
     #was# <the line it replaced>    kept above such a line (``fixing.set_cuts``): how the word is cut
                                     while the templates are learned, and what comes back when the
                                     user takes his cuts back
+    #seen# <word name>: c1 c2 ...   kept above such a line too: the cuts the word had in the built
+    #seen# <word name>: exact ...   library when the window first moved one (``exact``: those had
+                                    been set in the window themselves).  By THESE the word goes on
+                                    being chosen for other words - a cut moved in the window changes
+                                    the ink that is taken, never the choice (``wordsynth.as_seen``)
 """
 from __future__ import annotations
 
@@ -435,6 +440,7 @@ def align(p: Prepared, t: Templates, unit: float) -> tuple[list[int], list[float
 
 EXACT = "exact"  # first word of a line of wordcuts.txt that was set in the window
 WAS = "#was# "  # in front of the line such a line replaced
+SEEN = "#seen# "  # in front of the cuts the word had in the library when the window first moved one
 
 
 def _read_overrides() -> tuple[dict[str, list[int]], set[str], dict[str, list[int]]]:
@@ -467,6 +473,29 @@ def _read_overrides() -> tuple[dict[str, list[int]], set[str], dict[str, list[in
 
 def load_overrides() -> dict[str, list[int]]:
     return _read_overrides()[0]
+
+
+def seen_overrides() -> dict[str, tuple[list[int], bool]]:
+    """Word name -> (the cuts it had in the built library when a cut of it was first moved in the
+    window, whether those had been set in the window themselves): the ``#seen#`` lines."""
+    f = places.current().harvest / "wordcuts.txt"
+    out: dict[str, tuple[list[int], bool]] = {}
+    if not f.exists():
+        return out
+    for line in f.read_text(encoding="utf-8-sig").splitlines():
+        if not line.startswith(SEEN):
+            continue
+        body = line[len(SEEN):].split("#")[0].strip()
+        if ":" not in body:
+            continue
+        key, vals = body.rsplit(":", 1)
+        toks = vals.split()
+        window = bool(toks) and toks[0] == EXACT
+        try:
+            out[key.strip()] = ([int(v) for v in toks[1 if window else 0:]], window)
+        except ValueError:
+            continue
+    return out
 
 
 def exact_overrides() -> set[str]:
@@ -527,6 +556,7 @@ def cut_words(lib: Library, rounds: int = 7, log: list[str] | None = None) -> in
     words = [prepare_word(g) for g in glyphs]
     LEARNED.clear()
     for p in words:
+        p.g.meta.pop("seen", None)  # (said anew at the end, for the words the file says it of)
         # (a word whose cuts were set in the window is cut here as it was before that: see the end)
         fixed = was.get(p.g.origin) if p.g.origin in exact else over.get(p.g.origin)
         if fixed is not None and fixed == [-1]:
@@ -582,16 +612,44 @@ def cut_words(lib: Library, rounds: int = 7, log: list[str] | None = None) -> in
     # Cuts set in the window.  They stand exactly where the user put them, and they change this
     # word only: up to here it was cut as before (by the line his replaced, or by the program),
     # and that is what the templates hold of it.
+    seen_of = seen_overrides()
     for p in words:
         g = p.g
         want = over.get(g.origin) if g.origin in exact else None
         if want is None:
             continue
+        how = g.meta.get("cuts")  # how the word is cut up to here: "auto" | "hand" | "bad"
+        own: dict[str, list[np.ndarray]] = {}
+        if len(p.edges) == p.n + 1:
+            for k, ch in enumerate(p.chars):
+                own.setdefault(ch, []).append(describe(p, p.edges[k], p.edges[k + 1]))
+
+        def fit_at(edges: list[int]) -> list[float]:
+            out = []
+            for k, ch in enumerate(p.chars):
+                mu = t.without(ch, own.get(ch, []))
+                d = describe(p, edges[k], edges[k + 1])
+                out.append(round(float(((d - mu) ** 2).mean() / VAR) if mu is not None else -1.0, 2))
+            return out
+
+        # ... and the word as it was cut when the window first moved a cut of it (``#seen#``): by
+        # that it goes on being chosen for other words.  (Its letters without ink: ``build``.)
+        seen = None
+        if g.origin in seen_of:
+            cuts0, window = seen_of[g.origin]
+            edges0 = [p.b0] + [p.x0 + c for c in cuts0] + [p.b1]
+            if len(cuts0) == p.n - 1 and all(b > a for a, b in zip(edges0, edges0[1:])):
+                seen = {"cuts": [int(c) for c in cuts0], "fit": fit_at(edges0), "how": "user" if window else how,
+                        "body": [int(p.b0 - p.x0), int(p.b1 - p.x0)]}
+            elif log is not None:
+                log.append(f"wordcuts.txt: {g.origin} ({g.text}): the cuts it had before ({SEEN.strip()}) are no cuts of this word: ignored")
         if want == [-1]:
             g.cuts = []
             g.meta["cuts"] = "bad"
             g.meta.pop("fit", None)
             g.meta.pop("body", None)
+            if seen is not None:
+                g.meta["seen"] = seen
             continue
         edges = [p.b0] + [p.x0 + c for c in want] + [p.b1]
         if len(want) != p.n - 1 or any(b <= a for a, b in zip(edges, edges[1:])):
@@ -599,17 +657,10 @@ def cut_words(lib: Library, rounds: int = 7, log: list[str] | None = None) -> in
                 log.append(f"wordcuts.txt: {g.origin} ({g.text}): {len(want)} cuts given, {p.n - 1} needed, inside the word "
                            f"and ascending: ignored")
             continue
-        own: dict[str, list[np.ndarray]] = {}
-        if len(p.edges) == p.n + 1:
-            for k, ch in enumerate(p.chars):
-                own.setdefault(ch, []).append(describe(p, p.edges[k], p.edges[k + 1]))
-        fit = []
-        for k, ch in enumerate(p.chars):
-            mu = t.without(ch, own.get(ch, []))
-            d = describe(p, edges[k], edges[k + 1])
-            fit.append(round(float(((d - mu) ** 2).mean() / VAR) if mu is not None else -1.0, 2))
         g.cuts = [int(c) for c in want]
         g.meta["cuts"] = "hand"
-        g.meta["fit"] = fit
+        g.meta["fit"] = fit_at(edges)
         g.meta["body"] = [int(p.b0 - p.x0), int(p.b1 - p.x0)]
+        if seen is not None:
+            g.meta["seen"] = seen
     return len(words)

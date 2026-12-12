@@ -1,13 +1,16 @@
 """What a user corrects in a library - recorded in the library's own ``harvest/`` files, the way
 the author's library was corrected by hand, and applied when the library is built again
-(``making.build``).  The built library is never patched: it stays a function of the photos and
-of these files.
+(``making.build``).  The built library stays a function of the photos and of these files: the one
+thing written into it between two builds (``apply_cuts``: a cut moved in the window) is what the
+next build writes there too, as far as a render reads it.
 
     exclude.txt      a glyph (a symbol, a written word) that must not be used at all
     badletters.txt   letters of a written word that must not be reused in other words
                      (works at once: the renderer reads it at every start)
     wordcuts.txt     where the letters of a written word are cut apart (``set_cuts``; the line it
-                     replaces is kept as ``#was# ...`` and comes back with ``restore_cuts``)
+                     replaces is kept as ``#was# ...`` and comes back with ``restore_cuts``; the
+                     cuts the built word had as ``#seen# ...``: by those it goes on being chosen);
+                     ``apply_cuts`` puts a cut set in the window into the built library at once
     edits/           ink erased from a glyph by hand (one mask per glyph)
     <page>.txt       which pieces of ink are which symbol (``assign``, ``junk``)
     cuts.txt         where one piece of ink is two things that touch (``cut_ink``): the page is
@@ -17,6 +20,8 @@ Every function takes the ``Place`` of the library; nothing here knows about the 
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -122,7 +127,7 @@ def _forget_letters() -> None:
 
 # ---- where a written word is cut into its letters -------------------------------------------------
 
-from .wordcut import EXACT, WAS  # noqa: E402  ("exact": set in the window; "#was# ": the line that one replaced)
+from .wordcut import EXACT, SEEN, WAS  # noqa: E402  ("exact": set in the window; "#was# ": the line that one replaced)
 
 
 def _cut_line(ln: str) -> tuple[str, list[int], bool] | None:
@@ -174,6 +179,23 @@ def set_cuts(place: Place, origin: str, cuts: list[int] | None, text: str = "", 
     new = f"{origin}: {EXACT + ' ' if exact else ''}{nums}   # {BY_USER} {text}".rstrip()
     lines = _lines(f)
     kept = any(ln.startswith(WAS) and _key(ln[len(WAS):]) == origin for ln in lines)
+    # The first time a cut of the word is moved in the window: the cuts it has in the built
+    # library are kept (``#seen#``).  By those the word was chosen for other words in every
+    # render so far, and by those it goes on being chosen (``wordsynth.as_seen``).
+    seen = None
+    if exact and not any(ln.startswith(SEEN) and _key(ln[len(SEEN):]) == origin for ln in lines):
+        d = built_word(place, origin)
+        meta = (d or {}).get("meta") or {}
+        if meta.get("seen"):  # (the built word knows them already)
+            was, window = meta["seen"].get("cuts"), meta["seen"].get("how") == "user"
+        else:
+            was = d.get("cuts") if d is not None and meta.get("cuts") != "bad" else None
+            # (were THOSE set in the window - a line of the user's that a build has made the word's
+            # cuts?  Then nothing but a build can say how the word is cut without them.)
+            mine = [c for c in map(_cut_line, lines) if c is not None and c[0] == origin and c[2]]
+            window = any(c[1] == list(was or []) for c in mine)
+        if was:
+            seen = f"{SEEN}{origin}: {EXACT + ' ' if window else ''}{' '.join(str(int(c)) for c in was)}"
     out, done = [], False
     for ln in lines:
         if _key(ln) != origin:
@@ -181,11 +203,129 @@ def set_cuts(place: Place, origin: str, cuts: list[int] | None, text: str = "", 
         elif not done:
             if not kept and BY_USER not in ln.partition("#")[2]:
                 out.append(WAS + ln)
+            if seen is not None:
+                out.append(seen)
             out.append(new)
             done = True
     if not done:
+        if seen is not None:
+            out.append(seen)
         out.append(new)
     _write(f, out)
+
+
+def built_word(place: Place, origin: str) -> dict | None:
+    """The written word ``origin`` as the built library holds it (its entry of index.json), or None."""
+    f = place.library / "index.json"
+    if not f.exists():
+        return None
+    data = json.loads(f.read_text(encoding="utf-8"))
+    return next((d for d in data.get("glyphs", []) if d.get("label") == "word" and d.get("origin") == origin), None)
+
+
+def apply_cuts(place: Place, origin: str) -> dict | None:
+    """What wordcuts.txt says about the written word ``origin`` now - cuts set in the window, or
+    taken back - put into the BUILT library at once, so that the next render writes with it
+    and no build is needed.  Returns the word's new entry, or None where only a build can do it.
+
+    What a render reads of a word whose cuts were moved in the window is little: the cuts
+    themselves, and the word as it was cut before (``meta["seen"]``: cuts, fit, letters without
+    ink) - by that the pieces of other words are chosen (``wordsynth.as_seen``).  Both are known
+    here without building anything: the cuts are the user's, and "before" is what the built
+    library holds of the word.  So this is what the next build writes there too, as far as a
+    render can tell: a page rendered after this is the page rendered after a build.  (What a
+    render does NOT read of such a word - how well its letters match their kind at the new cuts -
+    only a build can work out: it is left out until then.)
+
+    Only a build can do it when the word has no cuts in the built library (a word that was only
+    written whole is given cuts: nothing says how it would have been chosen), when the cuts
+    given are no cuts of the word (the build says so), and when cuts are taken back that were
+    set before the library knew what the word was like before them (or whose "before" was
+    itself a line of the window: without it the program cuts the word anew).  Taken back, the
+    word's entry is the one a build writes, entry for entry: the library is the one it was."""
+    from .wordcut import footprint
+    f = place.library / "index.json"
+    if not f.exists():
+        return None
+    data = json.loads(f.read_text(encoding="utf-8"))
+    d = next((x for x in data.get("glyphs", []) if x.get("label") == "word" and x.get("origin") == origin), None)
+    if d is None:
+        return None
+    meta = d.setdefault("meta", {})
+    lines = _lines(place.harvest / "wordcuts.txt")
+    # the cuts the window set for this word - and "exact" lines that somebody wrote into the file
+    # by hand: those are no cuts moved in the window, they are how the word was cut before
+    mine: list[list[int]] = []
+    by_hand: list[list[int]] = []
+    for ln in lines:
+        c = _cut_line(ln)
+        if c is not None and c[0] == origin and c[2]:
+            (mine if BY_USER in ln.partition("#")[2] else by_hand).append(c[1])
+    seen = meta.get("seen")
+    if mine:
+        cuts = [int(c) for c in mine[-1]]
+        if seen is None:
+            # the word as it is in the built library is the word as it was before: is that what the file says?
+            said = next((_cut_line(ln[len(SEEN):]) for ln in lines if ln.startswith(SEEN) and _key(ln[len(SEEN):]) == origin), None)
+            if said is None or meta.get("cuts") == "bad" or list(d.get("cuts") or []) != list(said[1]) or not d.get("cuts"):
+                return None
+            seen = {"cuts": [int(c) for c in d["cuts"]], "fit": meta.get("fit"), "how": "user" if said[2] else meta.get("cuts"),
+                    "body": meta.get("body"), "starved": meta.get("starved")}
+        if cuts == [-1]:
+            d["cuts"] = []
+            meta["cuts"] = "bad"
+            meta.pop("body", None)
+        else:
+            body = seen.get("body") or meta.get("body")
+            edges = ([body[0]] if body else []) + cuts + ([body[1]] if body else [])
+            if len(cuts) != len(footprint(d.get("text", ""))) - 1 or any(b <= a for a, b in zip(edges, edges[1:])):
+                return None
+            d["cuts"] = cuts
+            meta["cuts"] = "hand"
+            if body:
+                meta["body"] = list(body)
+        meta.pop("fit", None)  # (of the new cuts: the next build works them out; no render reads them)
+        meta.pop("starved", None)
+        meta["seen"] = seen
+    else:
+        # taken back: the word is what it was - if the library knows what that was, and if the
+        # file is back at what gave the word those cuts: no exact line (the program's cuts, or
+        # a reviewed line), or the exact line somebody wrote by hand.  "Before" a line the
+        # WINDOW had set, and that is gone now: the program cuts the word anew - a build.
+        if seen is None:
+            return None
+        if by_hand:
+            if seen.get("how") != "user" or [int(c) for c in by_hand[-1]] != [int(c) for c in seen["cuts"]]:
+                return None
+            how = "hand"
+        elif seen.get("how") in ("auto", "hand"):
+            how = seen["how"]
+        else:
+            return None
+        d["cuts"] = [int(c) for c in seen["cuts"]]
+        # (entry for entry in the order a build writes them: a library in which a cut was moved
+        # and taken back is the library it was, byte for byte - its checksums hold)
+        before: dict = {}
+        for key, v in meta.items():
+            if key == "cuts":
+                before["cuts"] = how
+                before.update({k: seen[k] for k in ("fit", "body") if seen.get(k) is not None})
+            elif key not in ("fit", "body", "starved", "seen"):
+                before[key] = v
+        if seen.get("starved") is not None:
+            before["starved"] = seen["starved"]
+        d["meta"] = before
+    # (written beside the file and put in its place in one step: a render that is loading the
+    # library reads the old file or the new one, never half of one; if the file cannot be
+    # replaced right now - Windows, while somebody reads it - nothing is left behind)
+    tmp = f.with_name("index.json.new")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    return d
 
 
 def restore_cuts(place: Place, origin: str) -> bool:
@@ -199,6 +339,8 @@ def restore_cuts(place: Place, origin: str) -> bool:
         if ln.startswith(WAS) and _key(ln[len(WAS):]) == origin:
             out.append(ln[len(WAS):])
             changed = True
+        elif ln.startswith(SEEN) and _key(ln[len(SEEN):]) == origin:
+            changed = True  # (what the word was like before the user's cuts: it is that again)
         elif _key(ln) == origin and BY_USER in ln.partition("#")[2]:
             changed = True
         else:

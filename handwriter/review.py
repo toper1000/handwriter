@@ -12,6 +12,9 @@ show, made without the window.
     inks_at(layout, u, v)              which glyphs of a rendered page stand at a point of it
     origin_of(glyph)                   where its ink comes from: the glyph of the library, or the
                                        written words an assembled word was pieced together from
+    word_again(lib, word, cuts_of)     an assembled word of a rendered page as the next render writes
+                                       it when a written word one of its pieces comes from is cut
+                                       elsewhere - or, in words, why it will be written another way
 """
 from __future__ import annotations
 
@@ -334,3 +337,58 @@ def origin_of(g) -> Origin:
     if g.source == "synth" or not g.origin or "/" not in g.origin:
         return Origin(f"the symbol {name}", "made", "", [], "built by the program from your strokes (it is not one of your glyphs)")
     return Origin(f"the symbol {name}", "symbol", g.origin, [], "")
+
+
+# ---- an assembled word once more, after the cuts of one of its pieces were moved -----------------
+
+@dataclass
+class Again:
+    """An assembled word of a rendered page as the next render writes it (``word_again``)."""
+
+    glyph: object | None  # None: the next render does not write it from these pieces
+    note: str = ""  # ... and why, in words for the user
+
+
+OTHER_PIECES = "the next render writes this word from other pieces."
+
+
+def word_again(lib, word, cuts_of: dict[str, list[int]] | None = None,
+               struck: dict[str, set[int]] | None = None) -> Again:
+    """The assembled word ``word`` (a glyph of a rendered page) as a render with the same seed
+    writes it once the written words named in ``cuts_of`` (name -> cuts; ``[-1]``: not taken
+    apart at all) are cut there - what the window shows right after a cut was saved, so that
+    nobody has to render the page to see one word.  ``struck``: name -> letters of that written
+    word that are not reused any more.  ``lib``: the built library, loaded.
+
+    The pieces stay the ones the word was written from (a cut moved in the window changes the
+    ink, never the choice: ``wordsynth.as_seen``), and where the pen was lifted the letters
+    stand as far apart as on the page (``wordsynth.again``).  Only where the renderer itself
+    would refuse the word - a piece that lost a letter, two pieces on top of each other, a
+    piece that may not be taken any more - there is no picture: it will look for another way,
+    and which one nobody knows without rendering."""
+    from . import wordsynth
+    from .wordcut import footprint
+    units = (word.meta or {}).get("units") or []
+
+    def piece(text: str, k0: int, k1: int) -> str:
+        chars = [text[i] for i in footprint(text)]
+        return "".join(chars[int(k0):int(k1)])
+
+    for text, origin, k0, k1 in units:
+        if list((cuts_of or {}).get(origin) or []) == [-1]:
+            return Again(None, f"«{text}» is not taken apart any more: {OTHER_PIECES}")
+        gone = sorted(k for k in (struck or {}).get(origin, ()) if int(k0) <= k < int(k1))
+        if gone:
+            return Again(None, f"«{piece(text, k0, k1)}» of «{text}» holds a letter that is not reused any more: {OTHER_PIECES}")
+    try:
+        return Again(wordsynth.again(lib, word, cuts_of))
+    except wordsynth.LostLetter as e:
+        u = e.unit
+        return Again(None, f"Cut like this, the piece «{''.join(u.src.chars[u.k0:u.k1])}» of «{u.src.text}» keeps too little "
+                           f"ink of one of its letters, and no word is written with a letter missing: {OTHER_PIECES}")
+    except wordsynth.Collision:
+        return Again(None, f"Cut like this, two of the pieces come to lie on each other: {OTHER_PIECES}")
+    except wordsynth.MissingMark:
+        return Again(None, f"Cut like this, the apostrophe of the word finds no place: {OTHER_PIECES}")
+    except KeyError:
+        return Again(None, f"A piece of this word comes from a written word that is not taken apart any more: {OTHER_PIECES}")

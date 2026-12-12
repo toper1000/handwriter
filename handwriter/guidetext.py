@@ -110,6 +110,11 @@ the places where it is cut as lines. A word that was not in your template is wri
 letter that carries a piece of its neighbour, or lost a piece to it, shows up in other words. **Drag a line** \
 to move a cut - the colours show what each letter gets; tick a letter to keep it out of other words \
 altogether. The word itself is always written whole, as you wrote it. Moving the cuts of one word changes \
-nothing about any other word; *Take my cuts back* undoes it.
-Changes take effect when the library is built again (*Build library*); forbidden letters work at once.
+nothing about any other word; *Take my cuts back* undoes it. Saved cuts count from the next render on, and \
+a page rendered again with the same number (seed) is written from the same pieces as before, only with the \
+letter cut where you put it. If you came here from a word of a rendered page (*Inspect*, *Its letters...*), \
+that window shows the word with the new cut as soon as you save.
+Do not use and Erase ink take effect when the library is built again (*Build library*); cuts of letters and \
+forbidden letters work at once. (Only a word the library holds no cuts of yet waits for *Build library* \
+with its cuts: the window says so.)
 """

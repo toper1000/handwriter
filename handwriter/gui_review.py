@@ -6,9 +6,12 @@
               forbids single letters of a written word
 
 Both only call ``making`` / ``fixing`` / ``review``; what they record is applied when the library
-is built again.
+is built again - the cuts of a written word's letters at once (``LettersDialog``).
 """
 from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -16,6 +19,22 @@ from . import fixing, guidetext, making, review
 from .symbols import BY_LABEL
 
 LEAVE_OUT, USE_AGAIN = "Leave this row out", "Use this row again"  # what the one button of the tab Rows says
+# what is said of cuts of a word's letters that only a build can put into the library
+NEEDS_BUILD = "They count after the next Build library (tab Pages), not before."
+
+
+@dataclass
+class Saved:
+    """What the editor of a written word's letters (``LettersDialog``) did when it was closed
+    with Save or Take my cuts back - for the window that asked for it."""
+
+    origin: str  # the written word
+    cuts: list[int] | None = None  # the cuts saved ([-1]: not taken apart any more); None: they are what they were
+    applied: bool | None = None  # are they in the built library already (the next render writes with them)?
+    #                              False: only Build library puts them there; None: there was nothing to put
+    struck: set[int] = field(default_factory=set)  # its letters that are not reused
+    back: bool = False  # the user's cuts were taken back
+    ticks: bool = False  # the letters that are not reused are others than before
 
 
 def show_name(label: str) -> str:
@@ -561,7 +580,12 @@ class GlyphsTab:
             self.win.top.update_idletasks()
             self.win.lib = Library.load(place.library)
             self.win.say("")
+        # (the glyph that is picked stays picked: the notebook says "this tab is shown" a moment
+        # AFTER ``go_to`` picked the glyph asked for from a rendered page)
+        was = self.glyph
         self._fill_list()
+        if was is not None:
+            self._find(was)
 
     def go_to(self, g) -> None:
         """Show the glyph of the library that has the name of ``g`` (asked for from a rendered page)."""
@@ -572,6 +596,10 @@ class GlyphsTab:
             return
         self.kind.set("words" if g.label == "word" else "symbols")
         self._fill_list()
+        self._find(g)
+
+    def _find(self, g) -> None:
+        """Pick the glyph of the list that has the name of ``g``, if it is there."""
         key = g.text if g.label == "word" else g.label
         if key in self.keys:
             i = self.keys.index(key)
@@ -745,12 +773,13 @@ class GlyphsTab:
         self.win.say("Saved. The ink goes when the library is built again." if only_ink.any() else "Nothing is erased from this glyph.")
         self._show_glyph()
 
-    def letters(self) -> None:
-        """The letters of the written word that is shown: where it is cut, which are not reused."""
+    def letters(self, after=None) -> None:
+        """The letters of the written word that is shown: where it is cut, which are not reused.
+        ``after``: called with what was saved (``Saved``) when the editor is closed that way."""
         g = self.glyph
         if g is None or g.label != "word":
             return
-        self.letters_dialog = LettersDialog(self.win, g)
+        self.letters_dialog = LettersDialog(self.win, g, after=after)
 
 
 class LettersDialog:
@@ -763,14 +792,18 @@ class LettersDialog:
     follow when it is let go.  Under every letter a tick keeps it from being reused at all.
 
     Saved cuts go into the library's ``harvest/wordcuts.txt`` (``fixing.set_cuts``, exact) and
-    count from the next build; ticks into ``badletters.txt`` and count at once."""
+    into the built library at once (``fixing.apply_cuts``: the next render writes with them, and
+    the word goes on being chosen for other words as it was chosen before) - where that cannot
+    be done (a word that had no cuts in the library, a build running) they count from the next
+    build, and the window says so.  Ticks go into ``badletters.txt`` and count at once."""
 
     WIDEST, TALLEST = 1000, 430  # the picture of the word, at most (pixels of the screen)
     GRIP = 9  # this near to a line the mouse takes hold of it
 
-    def __init__(self, win, g):
+    def __init__(self, win, g, after=None):
         from PIL import ImageTk
         self.win, self.g, self.place = win, g, win.place
+        self.after = after  # called with a ``Saved`` when the editor is closed with Save / Take my cuts back
         self.ImageTk = ImageTk
         tk, ttk = win.tk, win.ttk
         place = self.place
@@ -787,6 +820,9 @@ class LettersDialog:
         whole = by_hand == [-1] if self.mine else g.meta.get("cuts") == "bad"
         # as it stands: (written whole only, cuts) - None for a word the library has no cuts for
         self.before = (whole, list(start) if (built is not None or self.mine) and not whole else None)
+        # can Save put the cuts into the built library at once?  Only for a word the library has
+        # cuts of (or knows what it was like before the user's): ``fixing.apply_cuts``
+        self.at_once = bool(g.meta.get("seen")) or (built is not None and n > 1 and g.meta.get("cuts") != "bad")
         self.cuts = list(start)
         self.struck = fixing.struck(place, g.origin)
         # (no larger than the screen leaves room for: the buttons stand under the picture)
@@ -881,7 +917,9 @@ class LettersDialog:
                 words.append("A broken line: there two letters share their ink (loops that run into each other), and the "
                              "word is never taken apart between them.")
         if self._cuts_to_save() is not None:
-            words.append("Moved cuts count after the next Build library.")
+            words.append("Moved cuts count from the next render on." if self.at_once and not self.win.busy else
+                         "Moved cuts count after the next Build library"
+                         + (" (the library has no cuts of this word yet)." if not self.at_once else "."))
         self.note.configure(text="\n".join(words))
 
     @staticmethod
@@ -941,16 +979,43 @@ class LettersDialog:
         if self.struck - want:
             fixing.unstrike(place, g.origin, self.struck - want)
         cuts = self._cuts_to_save()
+        applied = None
         if cuts is not None:
             fixing.set_cuts(place, g.origin, cuts, g.text, exact=True)
-            self.win.changed()
+            applied = self._apply()
         self.top.destroy()
-        self.win.say("Saved. " + ("The cuts count after the next Build library; ticked letters at once."
-                                  if cuts is not None else "It counts from the next render on."))
+        if cuts is None:
+            self.win.say("Saved. It counts from the next render on.")
+        elif applied:
+            self.win.say("Saved. The next render writes with these cuts: no Build library is needed.")
+        else:
+            self.win.say("Saved - ticked letters count at once, the cuts do not yet. " + NEEDS_BUILD)
+        if self.after is not None:
+            self.after(Saved(g.origin, cuts, applied, want, ticks=want != self.struck))
 
     def take_back(self) -> None:
         """The cuts the user gave this word before are dropped: what stood in their place stands again."""
-        if fixing.restore_cuts(self.place, self.g.origin):
-            self.win.changed()
+        applied = self._apply() if fixing.restore_cuts(self.place, self.g.origin) else None
         self.top.destroy()
-        self.win.say("Your cuts of this word were taken back. It counts after the next Build library.")
+        self.win.say("Your cuts of this word were taken back. " + ("The next render writes it as it was before them."
+                                                                 if applied else "It counts after the next Build library."))
+        if self.after is not None:
+            self.after(Saved(self.g.origin, None, applied, set(self.struck), back=True))
+
+    def _apply(self) -> bool:
+        """What wordcuts.txt says of this word now, put into the built library at once
+        (``fixing.apply_cuts``) and into the glyph that is loaded here.  False: only a build can
+        do it - one more correction that waits for Build library."""
+        d = None
+        if not self.win.busy:  # (a build that is running read the file before this and will write the library after)
+            try:
+                d = fixing.apply_cuts(self.place, self.g.origin)
+            except (OSError, ValueError):
+                d = None
+        if d is None:
+            self.win.changed()
+            return False
+        self.g.cuts = [int(c) for c in d.get("cuts") or []]
+        self.g.meta = copy.deepcopy(d.get("meta") or {})
+        self.win.applied()
+        return True
