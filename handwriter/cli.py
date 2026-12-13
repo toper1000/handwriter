@@ -48,7 +48,7 @@ def cmd_build(args) -> int:
     place = places.current()
     LIBRARY = place.library
     lib, log = build_library()
-    log += [f"ink erased by hand no longer fits {o}: erase it again" for o in fixing.apply_edits(lib, place)]
+    log += [f"ink edited by hand no longer fits {o}: edit it again" for o in fixing.apply_edits(lib, place)]
     lib.save(LIBRARY)
     for line in log:
         print(line)

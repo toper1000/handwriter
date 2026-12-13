@@ -1,8 +1,8 @@
 """What a user corrects in a library - recorded in the library's own ``harvest/`` files, the way
 the author's library was corrected by hand, and applied when the library is built again
-(``making.build``).  The built library stays a function of the photos and of these files: the one
-thing written into it between two builds (``apply_cuts``: a cut moved in the window) is what the
-next build writes there too, as far as a render reads it.
+(``making.build``).  The built library stays a function of the photos and of these files: what is
+written into it between two builds (``apply_cuts``: a cut moved in the window; ``put_ink``: the
+ink of a glyph edited there) is what the next build writes there too, as far as a render reads it.
 
     exclude.txt      a glyph (a symbol, a written word) that must not be used at all
     badletters.txt   letters of a written word that must not be reused in other words
@@ -11,7 +11,10 @@ next build writes there too, as far as a render reads it.
                      replaces is kept as ``#was# ...`` and comes back with ``restore_cuts``; the
                      cuts the built word had as ``#seen# ...``: by those it goes on being chosen);
                      ``apply_cuts`` puts a cut set in the window into the built library at once
-    edits/           ink erased from a glyph by hand (one mask per glyph)
+    edits/           the ink of a glyph edited by hand - erased, drawn (``put_ink``: one file
+                     ``<name>.npz`` per glyph, the picture as it is now and as it was written;
+                     put into the built library at once) - and, from before 2026-12-13, ink
+                     that was only erased (``<name>.png``: a mask; still applied by every build)
     <page>.txt       which pieces of ink are which symbol (``assign``, ``junk``)
     cuts.txt         where one piece of ink is two things that touch (``cut_ink``): the page is
                      divided again at once, the pieces keep their numbers
@@ -30,6 +33,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .library import ink_name, ink_stored
 from .places import Place
 
 BY_USER = "by the user"
@@ -353,11 +357,12 @@ def restore_cuts(place: Place, origin: str) -> bool:
 # ---- ink erased from a glyph ----------------------------------------------------------------------
 
 def _edit_file(place: Place, origin: str) -> Path:
-    return place.harvest / "edits" / (origin.replace("/", "_").replace("#", "n") + ".png")
+    return place.harvest / "edits" / (ink_name(origin) + ".png")
 
 
 def erased(place: Place, origin: str) -> np.ndarray | None:
-    """The mask of what the user erased from glyph ``origin`` (True = erased), or None."""
+    """The mask of what the user erased from glyph ``origin`` (True = erased), or None.  (Until
+    2026-12-13 that was all the window could do to the ink of a glyph; now: ``put_ink``.)"""
     f = _edit_file(place, origin)
     return np.asarray(Image.open(f).convert("L")) > 127 if f.exists() else None
 
@@ -375,17 +380,111 @@ def erase(place: Place, origin: str, mask: np.ndarray | None) -> None:
     Image.fromarray(np.where(np.asarray(mask, bool), 255, 0).astype(np.uint8)).save(f)
 
 
+@dataclass
+class InkEdit:
+    """The ink of a glyph as the user edited it in the window (``harvest/edits/<name>.npz``)."""
+
+    ink: np.ndarray  # the glyph's picture as it is now
+    was: np.ndarray  # ... and as it was written: as a build cuts it out of its page
+    at: tuple[int, int] = (0, 0)  # where the corner of ``was`` lies in ``ink`` (dx, dy): ink may be drawn past the old picture
+
+
+@dataclass
+class Inked:
+    """A glyph of the BUILT library after its ink was put there at once (``put_ink``, ``take_ink_back``)."""
+
+    entry: dict  # its entry of index.json
+    a: np.ndarray  # its picture
+    was: np.ndarray | None  # a written word whose ink is edited: as it was written (``Glyph.was``)
+
+
+def _ink_file(place: Place, origin: str) -> Path:
+    return place.harvest / "edits" / (ink_name(origin) + ".npz")
+
+
+def _read_ink(f: Path) -> InkEdit | None:
+    try:
+        with np.load(f) as z:
+            return InkEdit(z["ink"].astype(np.float32) / 4000.0, z["was"].astype(np.float32) / 4000.0,
+                           (int(z["at"][0]), int(z["at"][1])))
+    except (OSError, KeyError, ValueError, IndexError):
+        return None
+
+
+def ink_edit(place: Place, origin: str) -> InkEdit | None:
+    """What the user made of the ink of glyph ``origin`` in the window, or None."""
+    f = _ink_file(place, origin)
+    return _read_ink(f) if f.exists() else None
+
+
+def save_ink(place: Place, origin: str, ink: np.ndarray | None, was: np.ndarray | None = None, at: tuple[int, int] = (0, 0)) -> None:
+    """Record the ink of glyph ``origin`` as the user edited it (``InkEdit``); ``ink`` None takes
+    the edit back.  Next build - ``put_ink`` records it AND puts it into the built library."""
+    f = _ink_file(place, origin)
+    if ink is None:
+        f.unlink(missing_ok=True)
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.stem + ".new.npz")
+    np.savez_compressed(tmp, ink=ink_stored(ink), was=ink_stored(was), at=np.array([int(at[0]), int(at[1])], np.int16))
+    os.replace(tmp, f)
+
+
+def _same_ink(a: np.ndarray, b: np.ndarray) -> bool:
+    """Are two pictures the same glyph cut out the same way?  (Not to the last digit: a picture
+    that went through a library file is rounded.)"""
+    if a.shape != b.shape:
+        return False
+    return float((np.abs(ink_stored(a).astype(np.int32) - ink_stored(b).astype(np.int32)) > 40).mean()) < 0.002
+
+
+def _edit_glyph(g, edit: InkEdit) -> None:
+    """The glyph ``g`` as a build made it becomes the glyph as the user edited it: its picture;
+    its box (reference point, width, how far it reaches above and below the line), moved on
+    every side by as much as the edge of its ink moved - a glyph from which a neighbour's
+    stroke was erased is as wide as its own ink, ink drawn under the line reaches there; the
+    box as written is kept (``meta["as_written"]``: it comes back with ``take_ink_back``).
+    A written word: its cuts stay at the places they were put at (``meta["cut_from"]``,
+    ``wordcut.cuts_from``), and its ink as written is kept with it (``Glyph.was``): by that it
+    goes on being chosen for other words (``wordsynth.as_seen``)."""
+    from .glyphops import INK, ink_box
+    dx, dy = int(edit.at[0]), int(edit.at[1])
+    old, new = np.asarray(g.a, np.float32), np.asarray(edit.ink, np.float32)
+    box = [int(g.ox), int(g.oy), int(g.w), int(g.asc), int(g.desc)]
+    left = right = top = bottom = 0
+    if (old > INK).any() and (new > INK).any():
+        ox0, oy0, ox1, oy1 = ink_box(old)
+        nx0, ny0, nx1, ny1 = ink_box(new)
+        left, right, top, bottom = nx0 - dx - ox0, nx1 - dx - ox1, ny0 - dy - oy0, ny1 - dy - oy1
+    word = g.label == "word"
+    if word:
+        from .wordcut import SLANT, ink_span, upright
+        end = ink_span(upright(g)[0])[0]  # the left end of its ink, upright: its cuts are counted from there
+    g.a = new
+    g.ox, g.oy = box[0] + dx + left, box[1] + dy
+    g.w, g.asc, g.desc = max(box[2] + right - left, 1), box[3] - top, box[4] + bottom
+    g.meta = dict(g.meta or {})
+    g.meta["as_written"] = box
+    g.meta.pop("cut_from", None)
+    if word:
+        shift = int(round(end + dx + SLANT * dy - ink_span(upright(g)[0])[0]))
+        if shift:
+            g.meta["cut_from"] = shift
+        g.was = old
+
+
 def apply_edits(lib, place: Place) -> list[str]:
-    """Erase from the glyphs of a freshly built library what the user erased.  Returns the origins
-    of edits that no longer fit their glyph (it was cropped differently since: the edit is skipped
-    and should be made again)."""
+    """What the user did to the ink of glyphs, put into a freshly built library: ink erased with
+    an older version of the program (masks), then the pictures edited in the window
+    (``InkEdit``).  Returns the origins of edits that no longer fit their glyph (it is cut out
+    of its page differently now: the edit is skipped and should be made again)."""
     folder = place.harvest / "edits"
     stale: list[str] = []
     if not folder.is_dir():
         return stale
-    by_file = {_edit_file(place, g.origin).name: g for g in lib.glyphs if g.origin}
+    by_name = {ink_name(g.origin): g for g in lib.glyphs if g.origin}
     for f in sorted(folder.glob("*.png")):
-        g = by_file.get(f.name)
+        g = by_name.get(f.stem)
         if g is None:
             continue
         mask = np.asarray(Image.open(f).convert("L")) > 127
@@ -393,7 +492,110 @@ def apply_edits(lib, place: Place) -> list[str]:
             stale.append(g.origin)
             continue
         g.a = np.where(mask, 0.0, g.a).astype(g.a.dtype)
+    for f in sorted(folder.glob("*.npz")):
+        g = by_name.get(f.stem)
+        if g is None or f.stem.endswith(".new"):
+            continue
+        edit = _read_ink(f)
+        if edit is None or not _same_ink(g.a, edit.was):
+            stale.append(g.origin)
+            continue
+        _edit_glyph(g, edit)
     return stale
+
+
+def _replace(f: Path, write) -> None:
+    """A file written beside itself and put in its place in one step (``write(path)``)."""
+    tmp = f.with_name(f.stem + ".new" + f.suffix)
+    try:
+        write(tmp)
+        os.replace(tmp, f)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _ink_at_once(place: Place, origin: str, edit: InkEdit | None, was: np.ndarray | None = None) -> Inked | None:
+    """The glyph ``origin`` of the BUILT library as ``edit`` says it is (None: as it was written,
+    ``was``) - at once, so that the next render writes with it and no build is needed.
+
+    What a build does with an edit is little and needs nothing but the edit (``_edit_glyph``):
+    the picture, the box, for a word where its cuts are counted from and its ink as written.
+    The same is done here to the glyph's entry of index.json; the picture goes into the second
+    ink file of the library (``library.EDITED``: ``Library.load`` lays it over ink.npz; the next
+    build writes it into ink.npz).  A page rendered after this is the page rendered after a build."""
+    from .library import EDITED, Glyph
+    index = place.library / "index.json"
+    if not index.exists() or not (place.library / "ink.npz").exists():
+        return None
+    data = json.loads(index.read_text(encoding="utf-8"))
+    d = next((x for x in data.get("glyphs", []) if x.get("origin") == origin), None)
+    if d is None or (edit is None and was is None):
+        return None
+    written = json.loads(json.dumps(d))  # the entry as a build wrote it
+    box = written.setdefault("meta", {}).pop("as_written", None)
+    if box:
+        written["ox"], written["oy"], written["w"], written["asc"], written["desc"] = (int(v) for v in box)
+    written["meta"].pop("cut_from", None)
+    g = Glyph(**written)
+    g.a = np.asarray(edit.was if edit is not None else was, np.float32)
+    if edit is not None:
+        _edit_glyph(g, edit)
+    name = ink_name(origin)
+    side = place.library / EDITED
+    arrays: dict[str, np.ndarray] = {}
+    before = side.read_bytes() if side.exists() else None
+    if before is not None:
+        with np.load(side) as z:
+            arrays = {k: z[k] for k in z.files}
+    stored = ink_stored(g.a)
+    with np.load(place.library / "ink.npz") as z:
+        built = z[f"g{d['id']}"]
+    if built.shape == stored.shape and np.array_equal(built, stored):
+        arrays.pop("now_" + name, None)  # (ink.npz holds this very picture)
+    else:
+        arrays["now_" + name] = stored
+    if g.was is not None:
+        arrays["was_" + name] = ink_stored(g.was)
+    else:
+        arrays.pop("was_" + name, None)
+    if arrays:
+        _replace(side, lambda tmp: np.savez_compressed(tmp, **arrays))
+    else:
+        side.unlink(missing_ok=True)
+    for key in ("ox", "oy", "w", "asc", "desc"):
+        d[key] = int(getattr(g, key))
+    d["meta"] = g.meta
+    try:
+        _replace(index, lambda tmp: tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8"))
+    except OSError:  # (the picture must not be there without its box)
+        if before is None:
+            side.unlink(missing_ok=True)
+        else:
+            side.write_bytes(before)
+        raise
+    return Inked(d, np.asarray(g.a, np.float32), g.was)
+
+
+def put_ink(place: Place, origin: str, ink: np.ndarray, was: np.ndarray, at: tuple[int, int] = (0, 0)) -> Inked | None:
+    """The ink of glyph ``origin`` as the user edited it in the window: ``ink`` - its picture
+    now; ``was`` - as it was written (the glyph of the built library before anything was edited:
+    ``ink_edit(...).was`` once there is an edit, the glyph itself before); ``at`` - where the
+    corner of ``was`` lies in ``ink``.  Recorded (``harvest/edits``: every build applies it) and
+    put into the built library at once.  Returns the glyph as it is there now - or None where
+    only a build can put it there (no built library; the glyph is not in it)."""
+    save_ink(place, origin, ink, was, at)
+    return _ink_at_once(place, origin, ink_edit(place, origin))
+
+
+def take_ink_back(place: Place, origin: str) -> Inked | None:
+    """The ink of glyph ``origin`` is what was written again: the edit is dropped, the built
+    library has the glyph as it was.  None: there was no edit, or only a build can do it."""
+    edit = ink_edit(place, origin)
+    if edit is None:
+        return None
+    save_ink(place, origin, None)
+    return _ink_at_once(place, origin, None, edit.was)
 
 
 # ---- which ink is which symbol: the rows of a page ------------------------------------------------

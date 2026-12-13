@@ -87,6 +87,14 @@ def test_the_window_opens_without_a_library_and_makes_one(app, tmp_path, monkeyp
     assert gui_library.open_window(app) is win  # one window per main window
 
 
+def mouse_at(tab, x: float, y: float) -> SimpleNamespace:
+    """The mouse over the place (x, y) of the picture of the glyph that is picked on the tab Glyphs
+    (pixels of the glyph's own picture)."""
+    from handwriter.glyphedit import ROOM
+    v = tab.big
+    return SimpleNamespace(x=(x + ROOM - v.ox) * v.scale, y=(y + ROOM - v.oy) * v.scale)
+
+
 def test_the_review_tabs_record_what_the_user_does(app, monkeypatch):
     place = libraries.create("Anna")
     # a built library of two glyphs, as the Glyphs tab finds it
@@ -109,12 +117,16 @@ def test_the_review_tabs_record_what_the_user_does(app, monkeypatch):
     assert fixing.excluded(place) == {"A1/L1/3"} and win.pending == 1 and "correction" in win.about.cget("text")
     tab.toggle_use()
     assert fixing.excluded(place) == set()
-    # erase: paint over a corner of the stroke, save
-    tab.toggle_erase()
-    tab._paint(SimpleNamespace(x=4 + (10 + 22) * tab.zoom, y=4 + (10 + 12) * tab.zoom))
-    tab.save_erase()
-    mask = fixing.erased(place, "A1/L1/3")
-    assert mask is not None and mask[12, 22] and not mask[45, 22] and not mask[12, 5]  # only ink, only where painted
+    # its ink: a corner of the stroke rubbed out under the mouse, saved (the editor itself: see below)
+    tab.tool.set("erase")
+    tab._tool_picked()
+    there = mouse_at(tab, 22, 12)
+    tab._pressed(there)
+    tab._released(there)
+    assert tab.edit.changed and tab.save_ink() and not tab.edit.changed
+    edit = fixing.ink_edit(place, "A1/L1/3")
+    assert edit is not None and edit.ink[12, 22] == 0 and edit.ink[45, 22] > 1.4 and edit.ink[12, 5] == 0  # only where it was rubbed
+    assert np.allclose(edit.was, a, atol=2e-4) and edit.at == (0, 0)
     # words: the letters of one
     tab.kind.set("words")
     tab._fill_list()
@@ -563,3 +575,114 @@ def test_the_word_of_a_rendered_page_is_shown_anew_right_after_its_piece_was_cut
     assert len(shown) == 3 and "not reused any more" in said() and "other pieces" in said()
     top.destroy()
 
+
+
+def test_the_ink_of_a_glyph_is_drawn_and_erased_under_the_mouse_and_saved_into_the_library(app, monkeypatch):
+    """The editor of a glyph's ink on the tab Glyphs (user, 2026-12-13): "draw missing ink onto a
+    glyph ... I want it to actually disappear while I erase, like in Paint. Drawing should be the
+    same: the ink appears as I draw ... Back and forward buttons, plus Ctrl+Z and Ctrl+Y ... Zoom
+    and drag in the glyph view ... I'd like the edit to apply as soon as I press Save, without
+    Build library"."""
+    import inkwords
+    from handwriter import glyphedit, gui_review
+    from handwriter.build import words_into_letters
+    from handwriter.library import EDITED, Library
+    place = libraries.create("Anna")
+    places.use(place)
+    lib = inkwords.library()
+    words_into_letters(lib, [])
+    lib.save(place.library)
+    index = place.library / "index.json"
+    start = index.read_bytes()
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(3)
+    win.top.update()
+    tab = win.glyphs_tab
+    tab.go_to(SimpleNamespace(label="word", text="шолош", origin="W3/L2/2"))
+    g = tab.glyph
+    was = g.a.copy()
+    assert g.origin == "W3/L2/2" and tab.edit is not None and not tab.edit.changed
+    off = lambda b: b.instate(["disabled"])
+    assert off(tab.undo_button) and off(tab.redo_button) and off(tab.save_button) and off(tab.written_button)
+    # the tool "Move": the mouse moves the picture, as on every other picture of the program
+    v = tab.big
+    assert tab.tool.get() == "look" and not v.locked and "Drag: move" in tab.hint.cget("text") and off(tab.size_scale)
+    v._zoom(1.25, 10, 10)
+    scale = v.scale
+    tab._pressed(mouse_at(tab, 40, 40))  # (no ink is touched by it)
+    assert not tab.edit.busy
+    # "Draw ink": a stroke under the word, the ink there after every movement of the mouse
+    tab.tool.set("draw")
+    tab._tool_picked()
+    assert v.locked and "draw" in tab.hint.cget("text") and tab.size_label.cget("text") == "Pen: as written"
+    assert tab.edit.ribbons.real and tab.edit.ribbons.own > 0  # (the ink to draw with: the word's own strokes)
+    y = g.oy + 24
+    tab._pressed(mouse_at(tab, 40, y))
+    sums, pictures = [], []
+    for x in range(52, 181, 16):
+        tab._dragged(mouse_at(tab, x, y + (x % 3)))
+        sums.append(float(tab.edit.a.sum()))
+        pictures.append(v.img)
+    assert all(b > a for a, b in zip(sums, sums[1:])) and len({id(p) for p in pictures}) == len(pictures)  # live
+    assert v.scale == scale and not v.fit  # (the view stays where the user put it)
+    tab._released(mouse_at(tab, 180, y))
+    assert tab.edit.changed and not off(tab.undo_button) and off(tab.redo_button) and not off(tab.save_button)
+    assert "not saved" in tab.info.cget("text")
+    drawn = tab.edit.a.copy()
+    # Ctrl+Z, Ctrl+Y - by the place of the key (a Cyrillic layout has no "z") - and the two buttons
+    ctrl = lambda code, shift=False: win._ctrl_key(SimpleNamespace(keycode=code, state=0x4 | (0x1 if shift else 0), keysym="?"))
+    monkeypatch.setattr(gui_review.sys, "platform", "win32")
+    assert ctrl(90) == "break" and not tab.edit.changed and off(tab.undo_button) and not off(tab.redo_button)
+    assert ctrl(89) == "break" and np.array_equal(tab.edit.a, drawn)
+    tab.undo_button.invoke()
+    assert not tab.edit.changed
+    assert ctrl(90, shift=True) == "break" and np.array_equal(tab.edit.a, drawn)
+    assert ctrl(65) is None  # (another key: not ours)
+    # "Erase ink": a piece of the first letter goes, under the mouse
+    tab.tool.set("erase")
+    tab._tool_picked()
+    assert tab.size_label.cget("text").startswith("Eraser:")
+    ys, xs = np.nonzero(was > 1.0)
+    tab._pressed(mouse_at(tab, xs[0], ys[0]))
+    gone = float(tab.edit.a.sum())
+    tab._released(mouse_at(tab, xs[0], ys[0]))
+    assert gone < drawn.sum() and len(tab.edit.past) == 2
+    # Save: in the library at once - nothing waits for "Build library", the main window loads anew
+    app.session._lib = "the library the main window had loaded"
+    assert ctrl(83) == "break" and not tab.edit.changed and off(tab.save_button)
+    assert win.pending == 0 and "no Build library is needed" in win.status.cget("text") and app.session._lib is None
+    edit = fixing.ink_edit(place, g.origin)
+    ink, dx, dy = tab.edit.result()
+    assert edit is not None and np.allclose(edit.ink, ink, atol=2e-4) and np.allclose(edit.was, was, atol=2e-4)
+    on_disk = next(h for h in Library.load(place.library).glyphs if h.origin == g.origin)
+    assert np.array_equal(on_disk.a, g.a) and np.allclose(g.a, ink, atol=2e-4) and g.desc > 10 and on_disk.desc == g.desc
+    assert np.allclose(g.was, was, atol=2e-4) and (place.library / EDITED).exists() and "its ink was edited" in tab.info.cget("text")
+    # a step can still be taken back after Save
+    tab.undo()
+    assert tab.edit.changed and np.array_equal(tab.edit.a, drawn) and not off(tab.save_button)
+    assert tab.save_ink() and next(h for h in Library.load(place.library).glyphs if h.origin == g.origin).a.sum() > was.sum()
+    # another glyph is picked with ink that is not saved: the user is asked
+    tab.redo()
+    asked = []
+    monkeypatch.setattr(win.messagebox, "askyesnocancel", lambda *a, **k: (asked.append(a[1]), None)[1])
+    tab._kind_picked()
+    tab.go_to(SimpleNamespace(label="word", text="оло", origin="W3/L1/0"))
+    assert len(asked) == 2 and "not saved" in asked[0] and tab.glyph is g and tab.edit.changed  # "Cancel": he stays
+    monkeypatch.setattr(win.messagebox, "askyesnocancel", lambda *a, **k: False)  # "No": dropped
+    tab.go_to(SimpleNamespace(label="word", text="оло", origin="W3/L1/0"))
+    assert tab.glyph.origin == "W3/L1/0" and not tab.edit.changed
+    tab.go_to(SimpleNamespace(label="word", text="шолош", origin="W3/L2/2"))
+    assert tab.glyph is g and np.allclose(tab.edit.own, drawn[glyphedit.ROOM:, glyphedit.ROOM:][:g.a.shape[0], :g.a.shape[1]], atol=2e-4)
+    # "As written": the glyph as its page gave it; saved, the library is the library of the beginning
+    assert not off(tab.written_button)
+    tab.written_button.invoke()
+    assert tab.edit.changed and np.allclose(tab.edit.result()[0][:was.shape[0], :was.shape[1]], was, atol=2e-4)
+    assert tab.save_ink() and fixing.ink_edit(place, g.origin) is None and index.read_bytes() == start
+    assert not (place.library / EDITED).exists() and np.allclose(g.a, was, atol=2e-4) and g.was is None and "as_written" not in g.meta
+    assert "as it was written" in win.status.cget("text") and off(tab.written_button)
+    # nothing left of a glyph is not saved: that is what "Do not use" is for
+    told = []
+    monkeypatch.setattr(win.messagebox, "showinfo", lambda *a, **k: told.append(a[1]))
+    tab.edit.a[:] = 0.0
+    assert not tab.save_ink() and "Do not use" in told[0] and fixing.ink_edit(place, g.origin) is None

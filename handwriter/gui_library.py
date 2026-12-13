@@ -139,6 +139,8 @@ class LibraryWindow:
         self.rows_tab = gui_review.RowsTab(self)
         self.glyphs_tab = gui_review.GlyphsTab(self)
         self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
+        self.top.bind("<Control-KeyPress>", self._ctrl_key)
+        self.top.protocol("WM_DELETE_WINDOW", self.close)
 
     def _text(self, master, height: int = 10):
         tk, ttk = self.tk, self.ttk
@@ -249,12 +251,17 @@ class LibraryWindow:
                          "press Build library (tab Pages) to apply.")
         self.about.configure(text="\n".join(lines))
         self.use_button.state(["!disabled"] if s["built"] and not mine else ["disabled"])
+        if getattr(self, "glyphs_tab", None) is not None:
+            self.glyphs_tab.waiting()
 
     def _picked(self) -> None:
         sel = self.names.curselection()
         all_places = places.everything()
         if sel and sel[0] < len(all_places) and not self.busy:
             if self.place is None or all_places[sel[0]].root != self.place.root:
+                if not self.glyphs_tab.leave():  # (ink of a glyph of this library that is not saved: he stays)
+                    self.refresh()
+                    return
                 self.place = all_places[sel[0]]
                 self.pending = 0
                 self.lib = None
@@ -516,7 +523,7 @@ class LibraryWindow:
         self.work(f"Analysing {len(todo)} page{'s' if len(todo) > 1 else ''}", job)
 
     def build(self) -> None:
-        if self.place is None or self.busy:
+        if self.place is None or self.busy or not self.glyphs_tab.leave():
             return
         if not making.analysed(self.place):
             self.say("Nothing to build from yet: add photos and analyse them first.")
@@ -528,6 +535,19 @@ class LibraryWindow:
         """A correction was recorded: the library has to be built again for it to count."""
         self.pending += n
         self._about()
+
+    def _ctrl_key(self, e):
+        """Ctrl and a key: Undo, Redo and Save of the ink of a glyph (tab Glyphs) - not while
+        something is typed into a field."""
+        w = self.top.focus_get()
+        if self.tabs.index("current") != 3 or (w is not None and w.winfo_class() in ("Entry", "TEntry", "Text", "TCombobox")):
+            return None
+        return self.glyphs_tab.key(e)
+
+    def close(self) -> None:
+        """The window is closed: ink that was drawn on a glyph and not saved is asked about."""
+        if self.busy or self.glyphs_tab.leave():
+            self.top.destroy()
 
     def applied(self) -> None:
         """A correction was put into the built library itself (``fixing.apply_cuts``): the main

@@ -2,8 +2,8 @@
 
   RowsTab     the rows of a written page as the program understands them; the user says what a
               row really holds, leaves it out, or moves pieces of ink between its symbols
-  GlyphsTab   every glyph of the built library; the user forbids one, erases stray ink from one,
-              forbids single letters of a written word
+  GlyphsTab   every glyph of the built library; the user forbids one, edits its ink (draws what
+              is missing, erases what does not belong), forbids single letters of a written word
 
 Both only call ``making`` / ``fixing`` / ``review``; what they record is applied when the library
 is built again - the cuts of a written word's letters at once (``LettersDialog``).
@@ -11,11 +11,14 @@ is built again - the cuts of a written word's letters at once (``LettersDialog``
 from __future__ import annotations
 
 import copy
+import sys
+import zlib
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 
-from . import fixing, guidetext, making, review
+from . import fixing, glyphedit, guidetext, making, review
 from .symbols import BY_LABEL
 
 LEAVE_OUT, USE_AGAIN = "Leave this row out", "Use this row again"  # what the one button of the tab Rows says
@@ -491,7 +494,22 @@ class RowsTab:
 
 
 class GlyphsTab:
+    """Every glyph of the built library, and the editor of a glyph's ink.
+
+    The picture of the glyph that is picked can be zoomed and moved like the other pictures of
+    the program (``gui.ImageView``).  With the tool *Draw ink* the left button draws ink that is
+    the glyph's own (``glyphedit``), with *Erase ink* it rubs ink out; the picture changes under
+    the mouse.  Every stroke of the mouse is a step: *Undo* / *Redo* (Ctrl+Z, Ctrl+Y).  *Save*
+    records the edit and puts it into the built library at once (``fixing.put_ink``); *As
+    written* brings the glyph back as its page gave it."""
+
     PER_PAGE = 60
+    TOOLS = (("look", "Move"), ("draw", "Draw ink"), ("erase", "Erase ink"))
+    HINTS = {"look": "Wheel: zoom.   Drag: move.   Double click: all of it.",
+             "draw": "Left button: draw.   Wheel: zoom.   Right button: move.",
+             "erase": "Left button: rub out.   Wheel: zoom.   Right button: move."}
+    PEN = (0.5, 2.0)  # a drawn stroke against the glyph's own strokes: thinnest, thickest
+    RUBBER = (4.0, 64.0)  # px across the eraser: smallest, largest
 
     def __init__(self, win):
         self.win = win
@@ -499,17 +517,25 @@ class GlyphsTab:
         self.kind = tk.StringVar(value="symbols")
         self.glyphs: list = []  # the instances shown
         self.thumbs: list = []
+        self.keys: list = []
         self.glyph = None
-        self.mask: np.ndarray | None = None
-        self.erasing = False
+        self.edit: glyphedit.Sheet | None = None  # the picture of the glyph that is picked, while its ink is edited
+        self.base: fixing.InkEdit | None = None  # what was made of its ink before (None: it is as it was written)
+        self.old_mask = False  # ink was erased from it with an older version of the program (a mask: next build)
+        self.tool = tk.StringVar(value="look")
+        self.sizes = {"draw": 1.0, "erase": 18.0}
+        self._filled = None  # the library the list of names was filled for
+        self._home = None  # ... and the folder it is the library of
+        self._inked = False  # is the ink to draw with made for this glyph?
+        self._pointer = None  # where the mouse is over the picture (an event), or None
         tab = ttk.Frame(win.tabs, padding=6)
         win.tabs.add(tab, text="  Glyphs  ")
         left = ttk.Frame(tab)
         left.pack(side="left", fill="y")
         row = ttk.Frame(left)
         row.pack(fill="x")
-        ttk.Radiobutton(row, text="letters, symbols", value="symbols", variable=self.kind, command=self._fill_list).pack(side="left")
-        ttk.Radiobutton(row, text="words", value="words", variable=self.kind, command=self._fill_list).pack(side="left", padx=6)
+        ttk.Radiobutton(row, text="letters, symbols", value="symbols", variable=self.kind, command=self._kind_picked).pack(side="left")
+        ttk.Radiobutton(row, text="words", value="words", variable=self.kind, command=self._kind_picked).pack(side="left", padx=6)
         box = ttk.Frame(left)
         box.pack(fill="y", expand=True, pady=(4, 0))
         self.names = tk.Listbox(box, exportselection=False, width=24, activestyle="none")
@@ -517,9 +543,8 @@ class GlyphsTab:
         self.names.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.names.pack(side="left", fill="y", expand=True)
-        self.names.bind("<<ListboxSelect>>", lambda e: self._name_picked())
+        self.names.bind("<<ListboxSelect>>", lambda e: self._name_asked())
         mid = ttk.Frame(tab)
-        mid.pack(side="left", fill="both", expand=True, padx=8)
         self.head = ttk.Label(mid, text="", foreground="#444")
         self.head.pack(anchor="w")
         wrap = ttk.Frame(mid)
@@ -532,38 +557,93 @@ class GlyphsTab:
         self.sheet.bind("<Button-1>", self._sheet_click)
         self.sheet.bind("<Configure>", lambda e: self._lay_out())
         self.sheet.bind("<MouseWheel>", lambda e: self.sheet.yview_scroll(-1 if e.delta > 0 else 1, "units"))
-        right = ttk.Frame(tab, width=380)
-        right.pack(side="left", fill="y")
+        # (The column of the glyph that is picked is given its room first, the sheet of all
+        # instances between the two takes what is left: in a narrow window it is the sheet that
+        # becomes narrow - it wraps and scrolls -, not the tools.  Until 2026-12-13 it was the
+        # other way round: at 1000 px the column was 133 px wide.)
+        right = ttk.Frame(tab, width=400)
+        right.pack(side="right", fill="y")
         right.pack_propagate(False)
-        self.info = ttk.Label(right, text="", wraplength=370, justify="left")
+        mid.pack(side="left", fill="both", expand=True, padx=8)
+        self.info = ttk.Label(right, text="", wraplength=390, justify="left")
         self.info.pack(anchor="w")
-        self.big = tk.Canvas(right, background="white", height=330, highlightthickness=1, highlightbackground="#bbb")
-        self.big.pack(fill="x", pady=4)
-        self.big.bind("<B1-Motion>", self._paint)
-        self.big.bind("<Button-1>", self._paint)
-        b = ttk.Frame(right)
-        b.pack(fill="x")
-        self.use_button = ttk.Button(b, text="Do not use", command=self.toggle_use)
-        self.use_button.grid(row=0, column=0, sticky="ew")
-        self.erase_button = ttk.Button(b, text="Erase ink", command=self.toggle_erase)
-        self.erase_button.grid(row=0, column=1, sticky="ew", padx=4)
-        self.save_button = ttk.Button(b, text="Save", command=self.save_erase)
-        self.save_button.grid(row=0, column=2, sticky="ew")
-        self.letters_button = ttk.Button(b, text="Letters...", command=self.letters)
-        self.letters_button.grid(row=1, column=0, sticky="ew", pady=4)
-        self.row_button = ttk.Button(b, text="Show its row", command=self.show_row)
-        self.row_button.grid(row=1, column=1, sticky="ew", padx=4, pady=4)
-        ttk.Button(b, text="Build library", command=win.build).grid(row=1, column=2, sticky="ew", pady=4)
-        for c in range(3):
-            b.columnconfigure(c, weight=1)
-        frame, t = win._text(right, height=12)
-        frame.pack(fill="both", expand=True, pady=(4, 0))
+        # From the foot of the column upwards - what has to be reachable in a low window comes
+        # first, and the picture takes whatever is left (``gui``: a window fits its screen).
+        frame, t = win._text(right, height=4)
+        frame.pack(side="bottom", fill="x", pady=(4, 0))
         from .gui_library import put_text
         put_text(t, guidetext.GLYPHS_HELP)
+        row = ttk.Frame(right)
+        row.pack(side="bottom", fill="x")
+        ttk.Button(row, text="Build library", command=win.build).pack(side="right")
+        self.wait = ttk.Label(row, text="", foreground="#b05a00")
+        self.wait.pack(side="left")
+        ttk.Separator(right, orient="horizontal").pack(side="bottom", fill="x", pady=5)
+        row = ttk.Frame(right)
+        row.pack(side="bottom", fill="x")
+        ttk.Label(row, text="This glyph:").pack(side="left")
+        self.use_button = ttk.Button(row, text="Do not use", width=11, command=self.toggle_use)
+        self.use_button.pack(side="left", padx=(6, 0))
+        self.letters_button = ttk.Button(row, text="Letters...", width=9, command=self.letters)
+        self.letters_button.pack(side="left", padx=(4, 0))
+        self.row_button = ttk.Button(row, text="Show its row", width=12, command=self.show_row)
+        self.row_button.pack(side="left", padx=(4, 0))
+        ttk.Separator(right, orient="horizontal").pack(side="bottom", fill="x", pady=5)
+        row = ttk.Frame(right)
+        row.pack(side="bottom", fill="x")
+        self.size_label = ttk.Label(row, text="", width=17)
+        self.size_label.pack(side="left")
+        self.size_scale = ttk.Scale(row, from_=0.0, to=1.0, length=90, command=lambda v: self._size_moved())
+        self.size_scale.pack(side="left")
+        self.written_button = ttk.Button(row, text="As written", width=10, command=self.as_written)
+        self.written_button.pack(side="right")
+        self.save_button = ttk.Button(row, text="Save", width=7, command=self.save_ink)
+        self.save_button.pack(side="right", padx=(0, 4))
+        row = ttk.Frame(right)
+        row.pack(side="bottom", fill="x", pady=(0, 4))
+        ttk.Label(row, text="Ink:").pack(side="left")
+        for value, text in self.TOOLS:
+            # (three buttons of which one stays down: plain to see which tool the mouse has)
+            tk.Radiobutton(row, text=text, value=value, variable=self.tool, indicatoron=False, command=self._tool_picked,
+                           padx=7, pady=2, borderwidth=1, relief="raised", overrelief="groove", selectcolor="#cfe2ff",
+                           background="#f6f6f6", activebackground="#e8f0ff", takefocus=0).pack(side="left", padx=(5 if value == "look" else 2, 0))
+        self.redo_button = ttk.Button(row, text="Redo \u21b7", width=8, command=self.redo)
+        self.redo_button.pack(side="right")
+        self.undo_button = ttk.Button(row, text="\u21b6 Undo", width=8, command=self.undo)
+        self.undo_button.pack(side="right", padx=(0, 2))
+        self.hint = ttk.Label(right, text="", foreground="#666", wraplength=390, justify="left")
+        self.hint.pack(side="bottom", anchor="w")
+        self.big = win.app.ImageView(right, height=80)
+        self.big.pack(fill="both", expand=True, pady=4)
+        self.big.bind("<ButtonPress-1>", self._pressed, add="+")
+        self.big.bind("<B1-Motion>", self._dragged, add="+")
+        self.big.bind("<ButtonRelease-1>", self._released, add="+")
+        self.big.bind("<Motion>", self._ring, add="+")
+        self.big.bind("<Leave>", lambda e: self._ring(None), add="+")
+        self.big.drawn = lambda: self._ring(self._pointer)  # (the ring around the pointer stays when the picture is drawn anew)
+        self._tool_picked()
 
     # ---- the library --------------------------------------------------------------------------------
     def refresh(self) -> None:
-        self.glyph, self.mask, self.erasing = None, None, False
+        """The window shows its library anew.  The same library as before (a page was analysed, a
+        row corrected): the glyph that is picked stays, with ink that is not saved yet.  Another
+        one - it was built again, another library was picked: everything is shown anew."""
+        if self._filled is not None and self._filled is self.win.lib:
+            if self.win.tabs.index("current") == 3:
+                self._lay_out()
+                self._state()
+            return
+        g, s, place = self.glyph, self.edit, self.win.place
+        if g is not None and s is not None and s.changed and place is not None and place.root == self._home:
+            # (ink drawn while the library was being built: recorded, the build after this one applies it)
+            ink, dx, dy = s.result()
+            was = self.base.was if self.base is not None else s.own
+            at = ((self.base.at[0] if self.base is not None else 0) + dx, (self.base.at[1] if self.base is not None else 0) + dy)
+            if (ink > 0.25).any():
+                fixing.save_ink(place, g.origin, ink, was, at)
+                self.win.pending += 1
+        self.glyph, self.edit, self.base, self._filled = None, None, None, None
+        self._show_glyph()
         if self.win.tabs.index("current") == 3:
             self.shown()
 
@@ -580,19 +660,19 @@ class GlyphsTab:
             self.win.top.update_idletasks()
             self.win.lib = Library.load(place.library)
             self.win.say("")
-        # (the glyph that is picked stays picked: the notebook says "this tab is shown" a moment
-        # AFTER ``go_to`` picked the glyph asked for from a rendered page)
-        was = self.glyph
-        self._fill_list()
-        if was is not None:
-            self._find(was)
+        # (The list is filled for a library once.  The notebook says "this tab is shown" a moment
+        # AFTER ``go_to`` picked the glyph asked for from a rendered page, and every time the
+        # user comes back from another tab: the glyph that is picked stays picked, and ink that
+        # was drawn on it and not saved yet stays drawn.)
+        if self._filled is not self.win.lib or not self.keys:
+            self._fill_list()
 
     def go_to(self, g) -> None:
         """Show the glyph of the library that has the name of ``g`` (asked for from a rendered page)."""
         self.win.tabs.select(3)
         self.shown()
         lib = self.win.lib
-        if lib is None:
+        if lib is None or not self.leave():
             return
         self.kind.set("words" if g.label == "word" else "symbols")
         self._fill_list()
@@ -612,10 +692,29 @@ class GlyphsTab:
                     self._pick(k)
                     break
 
+    def _kind_picked(self) -> None:
+        """Letters and symbols, or words: asked for by the user."""
+        if self.leave():
+            self._fill_list()
+        else:
+            self.kind.set("words" if self.glyph is not None and self.glyph.label == "word" else "symbols")
+
+    def _name_asked(self) -> None:
+        """Another name of the list: asked for by the user."""
+        if self.leave():
+            self._name_picked()
+        elif self.glyph is not None:  # (he stays with the glyph whose ink is not saved: the list says so again)
+            key = self.glyph.text if self.glyph.label == "word" else self.glyph.label
+            self.names.selection_clear(0, "end")
+            if key in self.keys:
+                self.names.selection_set(self.keys.index(key))
+
     def _fill_list(self) -> None:
         lib = self.win.lib
         self.names.delete(0, "end")
-        self.keys: list = []
+        self.keys = []
+        self._filled = lib
+        self._home = self.win.place.root if self.win.place is not None else None
         if lib is None:
             return
         if self.kind.get() == "words":
@@ -687,41 +786,292 @@ class GlyphsTab:
         x, y = self.sheet.canvasx(e.x), self.sheet.canvasy(e.y)
         for i, (x0, y0, x1, y1) in enumerate(getattr(self, "boxes", [])):
             if x0 <= x <= x1 and y0 <= y <= y1:
-                self._pick(i)
+                if self.glyphs[i] is not self.glyph and self.leave():
+                    self._pick(i)
                 return
 
     # ---- one glyph ----------------------------------------------------------------------------------
     def _pick(self, i: int) -> None:
-        self.glyph = self.glyphs[i]
-        self.mask = fixing.erased(self.win.place, self.glyph.origin)
-        if self.mask is not None and self.mask.shape != self.glyph.a.shape:
-            self.mask = None
-        self.erasing = False
+        g = self.glyph = self.glyphs[i]
+        place = self.win.place
+        self.base = fixing.ink_edit(place, g.origin)
+        self.old_mask = fixing.erased(place, g.origin) is not None
+        s = self.edit = glyphedit.Sheet(g.a, seed=zlib.crc32((g.origin or "").encode("utf-8")))
+        self._line = int(g.oy) + glyphedit.ROOM  # the row of the picture on which the glyph stands
+        self._inked = False
+        # the glyph as it was written, in the picture that is edited (the same picture, unless its ink was edited before)
+        self._written = s.first
+        if self.base is not None:
+            self._written = np.zeros_like(s.first)
+            x0, y0 = glyphedit.ROOM + self.base.at[0], glyphedit.ROOM + self.base.at[1]
+            h, w = self.base.was.shape
+            if x0 >= 0 and y0 >= 0 and y0 + h <= s.first.shape[0] and x0 + w <= s.first.shape[1]:
+                self._written[y0:y0 + h, x0:x0 + w] = self.base.was
         self._lay_out()
         self._show_glyph()
 
+    def _picture(self):
+        """The glyph as it is being edited, with the paper around it on which ink may be drawn."""
+        return review.glyph_picture(SimpleNamespace(a=self.edit.a, oy=self._line, meta={}), 1.0, pad=0)
+
     def _show_glyph(self) -> None:
-        from PIL import ImageTk
+        """The glyph that is picked, shown anew: its picture large enough to work on."""
         g = self.glyph
-        self.big.delete("all")
-        if g is None:
+        self.big.delete("tip")
+        if g is None or self.edit is None:
+            self.big.show(None)
+        else:
+            self.big.show(self._picture())
+            h, w = self.edit.own.shape
+            room, rim = glyphedit.ROOM, 14
+            self.big.look_at(room - rim, room - rim, room + w + rim, room + h + rim)
+        self._state()
+
+    def _show_ink(self) -> None:
+        """The same glyph a moment later: its ink has changed, the view stays."""
+        if self.edit is not None:
+            self.big.put(self._picture())
+
+    def _state(self) -> None:
+        """What is said about the glyph, and which buttons can be pressed now."""
+        g, s = self.glyph, self.edit
+        on = lambda yes: ["!disabled"] if yes else ["disabled"]
+        if g is None or s is None:
             self.info.configure(text="")
+            for b in (self.undo_button, self.redo_button, self.save_button, self.written_button, self.use_button,
+                      self.letters_button, self.row_button):
+                b.state(["disabled"])
             return
-        h, w = g.a.shape
-        self.zoom = max(1.0, min(4.0, 360 / max(w + 20, 1), 320 / max(h + 20, 1)))
-        if w + 20 > 360 or h + 20 > 320:
-            self.zoom = min(360 / (w + 20), 320 / (h + 20))
-        img = review.glyph_picture(g, self.zoom, mark=self.mask)
-        self._big = ImageTk.PhotoImage(img)
-        self.big.create_image(4, 4, image=self._big, anchor="nw")
         out = g.origin in fixing.excluded(self.win.place)
         text = g.text if g.label == "word" else show_name(g.label)
         page = (g.origin or "").split("/")[0]
-        self.info.configure(text=f"{text}\nfrom page {page}  ({g.origin})" + ("\nNOT USED from the next build on" if out else "")
-                            + ("\nErasing: paint over the ink that does not belong, then Save." if self.erasing else ""))
+        notes = []
+        if out:
+            notes.append("NOT USED from the next build on")
+        if s.changed:
+            notes.append("ink changed - not saved yet")
+        elif self.base is not None or "as_written" in (g.meta or {}):
+            notes.append("its ink was edited")
+        elif self.old_mask:
+            notes.append("ink was erased from it")
+        self.info.configure(text=f"{text}      from page {page}  ({g.origin})\n" + ("   -   ".join(notes) if notes else " "))
         self.use_button.configure(text="Use it again" if out else "Do not use")
-        self.erase_button.configure(text="Stop erasing" if self.erasing else "Erase ink")
-        self.letters_button.state(["!disabled"] if g.label == "word" and len(g.text) > 1 else ["disabled"])
+        self.use_button.state(["!disabled"])
+        self.row_button.state(["!disabled"])
+        self.letters_button.state(on(g.label == "word" and len(g.text) > 1))
+        self.undo_button.state(on(bool(s.past)))
+        self.redo_button.state(on(bool(s.ahead)))
+        self.save_button.state(on(s.changed))
+        self.written_button.state(on(self.old_mask or not np.array_equal(s.a, self._written)))
+        self.waiting()
+
+    def waiting(self) -> None:
+        """Beside "Build library": is anything waiting for it?  (Ink does not: it is in the library
+        when it is saved.  A glyph that is left out, a row that was corrected do.)"""
+        n = self.win.pending
+        self.wait.configure(text=f"{n} change{'s wait' if n != 1 else ' waits'} for Build library  \u2192" if n else "")
+
+    # ---- the tools ----------------------------------------------------------------------------------
+    def _tool_picked(self) -> None:
+        tool = self.tool.get()
+        self.big.locked = tool != "look"
+        self.big.configure(cursor="" if tool == "look" else "crosshair")
+        self.big.delete("tip")
+        self.hint.configure(text=self.HINTS[tool])
+        if tool == "look":
+            self.size_scale.state(["disabled"])
+            self.size_label.configure(text="")
+        else:
+            lo, hi = self.PEN if tool == "draw" else self.RUBBER
+            self.size_scale.state(["!disabled"])
+            self.size_scale.set(float(np.log(self.sizes[tool] / lo) / np.log(hi / lo)))
+            self._size_moved()
+            if tool == "draw":
+                self._ink_ready()
+
+    def _size_moved(self) -> None:
+        tool = self.tool.get()
+        if tool == "look":
+            return
+        lo, hi = self.PEN if tool == "draw" else self.RUBBER
+        size = float(lo * (hi / lo) ** float(self.size_scale.get()))
+        if tool == "draw":
+            size = 1.0 if abs(size - 1.0) < 0.06 else round(size, 2)  # (the middle of the slider: as he wrote)
+            self.size_label.configure(text="Pen: as written" if size == 1.0 else f"Pen: {size:.0%} as thick")
+        else:
+            size = round(size)
+            self.size_label.configure(text=f"Eraser: {size:.0f} px")
+        self.sizes[tool] = size
+
+    def _ink_ready(self) -> None:
+        """The ink to draw with on this glyph: its own strokes and, if they are too few, those of
+        the glyphs written next to it on its page, then the long strokes of the library
+        (``glyphedit.Ribbons.for_glyph``).  Made once a glyph, when it is first needed."""
+        g, lib = self.glyph, self.win.lib
+        if self._inked or g is None or self.edit is None or lib is None:
+            return
+        self._inked = True
+        page = (g.origin or "").split("/")[0]
+
+        def row(origin: str) -> int:
+            parts = (origin or "").split("/")
+            return int(parts[1][1:]) if len(parts) > 1 and parts[1][1:].isdigit() else 0
+        near = [h for h in lib.glyphs if h is not g and h.source != "synth" and h.a is not None and h.level == g.level
+                and (h.origin or "").split("/")[0] == page]
+        near.sort(key=lambda h: abs(row(h.origin) - row(g.origin)))
+        self.edit.ribbons = glyphedit.Ribbons.for_glyph(self.edit.own, [h.a for h in near[:30]], lib, self.edit.like)
+
+    def _xy(self, e) -> tuple[float, float]:
+        """The place of the picture under the mouse."""
+        v = self.big
+        return v.ox + e.x / v.scale, v.oy + e.y / v.scale
+
+    def _ring(self, e) -> None:
+        """Around the pointer: how large the tip of the tool is on the picture."""
+        v, tool = self.big, self.tool.get()
+        v.delete("tip")
+        self._pointer = e
+        if e is None or tool == "look" or self.edit is None or self.glyph is None:
+            return
+        r = 0.5 * (self.edit.pen_width(self.sizes["draw"]) if tool == "draw" else self.sizes["erase"]) * v.scale
+        v.create_oval(e.x - r, e.y - r, e.x + r, e.y + r, outline="#ffffff", width=3, tags="tip")
+        v.create_oval(e.x - r, e.y - r, e.x + r, e.y + r, outline="#d0402a", width=1, tags="tip")
+
+    def _pressed(self, e) -> None:
+        tool = self.tool.get()
+        if tool == "look" or self.edit is None or self.glyph is None:
+            return
+        if tool == "draw":
+            self._ink_ready()
+        self.edit.press(tool, *self._xy(e), size=self.sizes[tool])
+        self._show_ink()
+        self._ring(e)
+
+    def _dragged(self, e) -> None:
+        if self.edit is None or not self.edit.busy:
+            return
+        self.edit.move(*self._xy(e))
+        self._show_ink()
+        self._ring(e)
+
+    def _released(self, e) -> None:
+        if self.edit is None or not self.edit.busy:
+            return
+        self.edit.release()
+        self._state()
+
+    def undo(self) -> None:
+        if self.edit is not None and self.edit.undo():
+            self._show_ink()
+            self._state()
+
+    def redo(self) -> None:
+        if self.edit is not None and self.edit.redo():
+            self._show_ink()
+            self._state()
+
+    def as_written(self) -> None:
+        """The glyph as its page gave it, before anything was done to its ink - as one more step
+        (Undo brings back what was there); Save keeps it so."""
+        g, s = self.glyph, self.edit
+        if g is None or s is None or s.busy:
+            return
+        if self.base is not None:
+            s.start_over(self.base.was, self.base.at)
+        else:
+            s.start_over()
+        self._written = s.a.copy() if self.base is not None else s.first
+        if self.old_mask:  # (erased with an older version of the program: the ink under the mask is not in the library)
+            fixing.erase(self.win.place, g.origin, None)
+            self.old_mask = False
+            self.win.changed()
+            self.win.say("The ink that was erased from this glyph earlier comes back with the next Build library.")
+        else:
+            self.win.say("The glyph as it was written." + (" Save keeps it so; Undo brings back what was there." if s.changed else ""))
+        self._show_ink()
+        self._state()
+
+    def save_ink(self) -> bool:
+        """The ink as it is now: recorded with the library and put into it at once.  False: it was
+        not saved (there is nothing to save, or nothing would be left of the glyph)."""
+        g, s, place = self.glyph, self.edit, self.win.place
+        if g is None or s is None or s.busy or not s.changed:
+            return False
+        ink, dx, dy = s.result()
+        if not (ink > 0.25).any():
+            self.win.messagebox.showinfo("Glyphs", "Nothing would be left of this glyph.\n\nTo have it left out of the library, "
+                                         "press \"Do not use\".", parent=self.win.top)
+            return False
+        was = self.base.was if self.base is not None else s.own
+        at = ((self.base.at[0] if self.base is not None else 0) + dx, (self.base.at[1] if self.base is not None else 0) + dy)
+        plain = np.array_equal(s.a, self._written)  # as it was written: there is no edit any more
+        got = None
+        try:
+            if self.win.busy:  # (a build is running: it read the edits before this one and writes the library after)
+                fixing.save_ink(place, g.origin, None if plain else ink, was, at)
+            elif plain:
+                got = fixing.take_ink_back(place, g.origin)
+            else:
+                got = fixing.put_ink(place, g.origin, ink, was, at)
+        except OSError as e:
+            self.win.messagebox.showwarning("Glyphs", f"The ink could not be saved:\n\n{e}", parent=self.win.top)
+            return False
+        s.saved()
+        if got is not None:
+            g.a, g.was = got.a, got.was
+            g.ox, g.oy, g.w, g.asc, g.desc = (int(got.entry[k]) for k in ("ox", "oy", "w", "asc", "desc"))
+            g.meta = copy.deepcopy(got.entry.get("meta") or {})
+            self.win.applied()
+            self.win.say("Saved: the glyph is as it was written again." if plain else
+                         "Saved. The next render writes this glyph with its ink as it is now: no Build library is needed.")
+        elif plain and not self.win.busy:
+            self.win.say("Saved: the glyph is as it was written.")
+        else:
+            self.win.changed()
+            self.win.say("Saved. It counts after the next Build library.")
+        self._lay_out()
+        self._state()
+        return True
+
+    def leave(self) -> bool:
+        """The glyph that is picked is about to be left: ink that was changed and not saved is
+        saved or dropped, as the user says.  False: he stays."""
+        s = self.edit
+        if s is None or self.glyph is None or not s.changed:
+            return True
+        if s.busy:
+            s.release()
+        g = self.glyph
+        answer = self.win.messagebox.askyesnocancel(
+            "Glyphs", f"The ink of \"{g.text if g.label == 'word' else show_name(g.label)}\" was changed and is not saved.\n\nSave it?",
+            parent=self.win.top)
+        if answer is None:
+            return False
+        if answer:
+            return self.save_ink()
+        s.a = s.start.copy()  # (dropped)
+        s.past.clear()
+        s.ahead.clear()
+        self._show_ink()
+        self._state()
+        return True
+
+    def key(self, e):
+        """Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z), Ctrl+S while the tab is shown - by the place of the key,
+        so that they work with a Cyrillic keyboard layout as well."""
+        if sys.platform == "win32":
+            name = {90: "z", 89: "y", 83: "s"}.get(e.keycode)
+        else:
+            name = str(e.keysym).lower()
+        if name == "z":
+            (self.redo if e.state & 0x1 else self.undo)()
+        elif name == "y":
+            self.redo()
+        elif name == "s":
+            self.save_ink()
+        else:
+            return None
+        return "break"
 
     def show_row(self) -> None:
         """The row of the written page this glyph was cut from: a glyph that is another symbol
@@ -742,36 +1092,8 @@ class GlyphsTab:
             fixing.exclude(place, origin, "the user does not want this one")
         self.win.changed()
         self._lay_out()
-        self._show_glyph()
+        self._state()
 
-    def toggle_erase(self) -> None:
-        if self.glyph is None:
-            return
-        self.erasing = not self.erasing
-        if self.erasing and self.mask is None:
-            self.mask = np.zeros(self.glyph.a.shape, bool)
-        self._show_glyph()
-
-    def _paint(self, e) -> None:
-        if not self.erasing or self.glyph is None or self.mask is None:
-            return
-        pad = 10
-        x, y = (e.x - 4) / self.zoom - pad, (e.y - 4) / self.zoom - pad
-        h, w = self.mask.shape
-        r = max(2.0, 5.0 / self.zoom * 2)
-        yy, xx = np.ogrid[:h, :w]
-        self.mask |= (xx - x) ** 2 + (yy - y) ** 2 <= r * r
-        self._show_glyph()
-
-    def save_erase(self) -> None:
-        if self.glyph is None or self.mask is None:
-            return
-        only_ink = self.mask & (np.asarray(self.glyph.a) > 0.02)
-        fixing.erase(self.win.place, self.glyph.origin, only_ink if only_ink.any() else None)
-        self.erasing = False
-        self.win.changed()
-        self.win.say("Saved. The ink goes when the library is built again." if only_ink.any() else "Nothing is erased from this glyph.")
-        self._show_glyph()
 
     def letters(self, after=None) -> None:
         """The letters of the written word that is shown: where it is cut, which are not reused.

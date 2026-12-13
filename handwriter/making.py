@@ -495,9 +495,9 @@ def build(place: Place, log: Callable[[str], None] = lambda s: None) -> dict:
         for line in lines:
             log(line)
         from . import fixing
-        stale = fixing.apply_edits(lib, place)  # what the user erased by hand
+        stale = fixing.apply_edits(lib, place)  # the ink of glyphs edited by hand: erased, drawn
         for origin in stale:
-            log(f"the ink erased from {origin} no longer fits it (the glyph is cut out differently now): erase it again")
+            log(f"the ink of {origin} that was edited by hand no longer fits it (the glyph is cut out differently now): edit it again")
         place.library.mkdir(parents=True, exist_ok=True)
         lib.save(place.library)
         labels = lib.labels()

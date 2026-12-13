@@ -297,7 +297,9 @@ def create():
 
     class ImageView(tk.Canvas):
         """A picture that can be looked at closely: wheel = zoom at the pointer, drag = move,
-        double click = the whole picture.
+        double click = the whole picture.  The right button moves it as well - always, also while
+        the left one does something else on the picture (``locked``: a cut is drawn on a row, ink
+        on a glyph).
 
         A rendered page has twelve million pixels.  Cutting the visible part out of it and
         resampling that finely for every movement of the mouse took a fifth of a second a frame -
@@ -321,16 +323,20 @@ def create():
             self.locked = False  # True: a drag does not move the picture (someone else uses the drag)
             self._tk = None
             self._drag = None
+            self._look = None  # the part of the picture that was asked for (``look_at``), until the user moves it
+            self.drawn = None  # called when the picture was drawn anew: whatever somebody drew over it is gone
             self._levels: list = []  # [(share of the full size, picture, the same as an array or None)], the full one first
             self._levels_of = None
             self._later = None
             self._item = None  # the picture on the canvas ...
             self._have = (0, 0, 0, 0, 0.0)  # ... holds this part of the picture (x0, y0, x1, y1) at this scale
             self._fine = True  # ... finely drawn
-            self.bind("<Configure>", lambda e: self._redraw())
+            self.bind("<Configure>", lambda e: self.look_at(*self._look) if self._look else self._redraw())
             self.bind("<ButtonPress-1>", self._press)
             self.bind("<B1-Motion>", self._move)
-            self.bind("<Double-Button-1>", lambda e: self.whole())
+            self.bind("<Double-Button-1>", lambda e: None if self.locked else self.whole())
+            self.bind("<ButtonPress-3>", lambda e: self._press(e, True))
+            self.bind("<B3-Motion>", lambda e: self._move(e, True))
             self.bind("<MouseWheel>", lambda e: self._zoom(1.25 if e.delta > 0 else 0.8, e.x, e.y))
             self.bind("<Button-4>", lambda e: self._zoom(1.25, e.x, e.y))
             self.bind("<Button-5>", lambda e: self._zoom(0.8, e.x, e.y))
@@ -339,8 +345,28 @@ def create():
             self.img = img
             self.whole()
 
+        def put(self, img) -> None:
+            """Another picture of the same size in the place of the one that is shown - the same
+            picture a moment later (ink is being drawn on it): the view stays where it is."""
+            if self.img is None or img is None or img.size != self.img.size:
+                self.show(img)
+                return
+            self.img = img
+            self._redraw(fine=False)
+
         def whole(self) -> None:
-            self.fit = True
+            self.fit, self._look = True, None
+            self._redraw()
+
+        def look_at(self, x0: float, y0: float, x1: float, y1: float) -> None:
+            """Show this part of the picture as large as the view lets it be."""
+            self._look = (x0, y0, x1, y1)
+            if self.img is None:
+                return
+            w, h = max(self.winfo_width(), 2), max(self.winfo_height(), 2)
+            self.fit = False
+            self.scale = float(min(max(min(w / max(x1 - x0, 1.0), h / max(y1 - y0, 1.0)), 0.03), 8.0))
+            self.ox, self.oy = (x0 + x1) / 2 - w / 2 / self.scale, (y0 + y1) / 2 - h / 2 / self.scale
             self._redraw()
 
         def actual(self) -> None:
@@ -352,14 +378,14 @@ def create():
             self.ox, self.oy = cx - w / 2, cy - h / 2
             self._redraw()
 
-        def _press(self, e) -> None:
-            self._drag = None if self.locked else (e.x, e.y, self.ox, self.oy)
+        def _press(self, e, always: bool = False) -> None:
+            self._drag = None if self.locked and not always else (e.x, e.y, self.ox, self.oy)
 
-        def _move(self, e) -> None:
-            if self._drag is None or self.img is None or self.locked:
+        def _move(self, e, always: bool = False) -> None:
+            if self._drag is None or self.img is None or (self.locked and not always):
                 return
             x0, y0, ox, oy = self._drag
-            self.fit = False
+            self.fit, self._look = False, None
             self.ox, self.oy = ox - (e.x - x0) / self.scale, oy - (e.y - y0) / self.scale
             w, h = self._bounds()
             iw, ih = self.img.size
@@ -379,7 +405,7 @@ def create():
             if self.img is None:
                 return
             px, py = self.ox + x / self.scale, self.oy + y / self.scale
-            self.fit = False
+            self.fit, self._look = False, None
             self.scale = float(min(max(self.scale * factor, 0.03), 8.0))
             self.ox, self.oy = px - x / self.scale, py - y / self.scale
             self._redraw(fine=False)
@@ -468,6 +494,8 @@ def create():
             self._have, self._fine = (x0, y0, x1, y1, self.scale), fine
             if not fine:  # the fine picture, once the mouse rests
                 self._rest_later()
+            if self.drawn is not None:
+                self.drawn()
 
     class Scrolled(ttk.Frame):
         """A column of controls (``.body``) that is as tall as the place it has while it fits

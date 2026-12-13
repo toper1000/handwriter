@@ -22,6 +22,21 @@ import numpy as np
 from .ink import PPC
 
 SOURCE_PRIORITY = {"template": 3, "sample": 2, "synth": 1}
+# A second file of ink beside ink.npz, there only in a library some glyph of which had its ink
+# edited in the window (``fixing.put_ink``): "now_<name>" - the picture of a glyph as it is since
+# Save, until the next build writes it into ink.npz; "was_<name>" - a written word as it was
+# written: by that it goes on being chosen for other words (``wordsynth.as_seen``).
+EDITED = "edited.npz"
+
+
+def ink_name(origin: str) -> str:
+    """The name of a glyph in file names and in ``EDITED``."""
+    return origin.replace("/", "_").replace("#", "n")
+
+
+def ink_stored(a: np.ndarray) -> np.ndarray:
+    """A picture of ink as a library file holds it."""
+    return np.round(np.clip(a, -0.5, 8.0) * 4000).astype(np.int16)
 TEMPLATE_ALONE = 4  # this many template instances of a symbol replace the ones from sample pages
 
 # how a symbol sits on the line: used to find baselines and to place symbols whose row gave none
@@ -50,6 +65,7 @@ class Glyph:
     cuts: list = field(default_factory=list)  # for words: letter boundaries (columns in ``a``)
     meta: dict = field(default_factory=dict)
     a: np.ndarray | None = None  # float32 ink amount
+    was: np.ndarray | None = None  # a written word whose ink was edited in the window: its ink as it was written
 
     @property
     def h(self) -> int:
@@ -105,15 +121,24 @@ class Library:
         folder.mkdir(parents=True, exist_ok=True)
         meta = []
         arrays = {}
+        was = {}
         for g in self.glyphs:
             d = asdict(g)
             d.pop("a")
+            d.pop("was")
             meta.append(d)
-            arrays[f"g{g.id}"] = np.round(np.clip(g.a, -0.5, 8.0) * 4000).astype(np.int16)
+            arrays[f"g{g.id}"] = ink_stored(g.a)
+            if g.was is not None:
+                was["was_" + ink_name(g.origin)] = ink_stored(g.was)
+        # (first of all: what that file held of glyphs "as they are now" is in ink.npz from here
+        # on, or belongs to a library that is no more - it must never lie over new ink)
+        (folder / EDITED).unlink(missing_ok=True)
         np.savez_compressed(folder / "ink.npz", **arrays)
         (folder / "index.json").write_text(json.dumps(
             {"ppc": PPC, "glyphs": meta, "stats": self.stats, "colour": self.colour}, ensure_ascii=False),
             encoding="utf-8")
+        if was:
+            np.savez_compressed(folder / EDITED, **was)
 
     @staticmethod
     def load(folder: str | Path) -> "Library":
@@ -133,6 +158,15 @@ class Library:
                 lib.words[g.text].append(g)
             else:
                 lib.by_label[(g.label, g.level)].append(g)
+        if (folder / EDITED).exists():  # (ink edited in the window: see ``EDITED``)
+            more = np.load(folder / EDITED)
+            names = set(more.files)
+            for g in lib.glyphs:
+                name = ink_name(g.origin)
+                if "now_" + name in names:
+                    g.a = more["now_" + name].astype(np.float32) / 4000.0
+                if "was_" + name in names:
+                    g.was = more["was_" + name].astype(np.float32) / 4000.0
         return lib
 
 

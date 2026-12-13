@@ -38,7 +38,7 @@ from handwriter import places  # noqa: E402
 from handwriter.library import Library  # noqa: E402
 from handwriter.preview import font, ink_to_rgb, lib_colour  # noqa: E402
 from handwriter.wordcut import FIT_FLAG as FLAG  # noqa: E402
-from handwriter.wordcut import cut_words, footprint, ink_span, upright  # noqa: E402
+from handwriter.wordcut import cut_words, cuts_from, footprint, ink_span, upright  # noqa: E402
 
 
 def read_overrides(path: Path) -> dict[str, list[int]]:
@@ -59,7 +59,7 @@ def read_overrides(path: Path) -> dict[str, list[int]]:
 
 def tile_of(g, colour, scale: float, f, fs, over: dict[str, list[int]]) -> Image.Image:
     up, _ = upright(g)
-    x0, x1 = ink_span(up)
+    x0, x1 = cuts_from(g, up), ink_span(up)[1]
     rows = np.where((up > 0.3).any(1))[0]
     r0, r1 = max(0, int(rows.min()) - 6), min(up.shape[0], int(rows.max()) + 7)
     img = Image.fromarray(ink_to_rgb(up[r0:r1], colour))

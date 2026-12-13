@@ -28,7 +28,7 @@ import numpy as np
 from .glyphops import ink_box
 from .ink import PPC
 from .library import Glyph, Library
-from .wordcut import (APOSTROPHES, SLANT, XH, column_profile, find_marks, footprint, ink_span, load_bad_letters,
+from .wordcut import (APOSTROPHES, SLANT, XH, column_profile, cuts_from, find_marks, footprint, ink_span, load_bad_letters,
                       load_tied_letters, solid, upright)
 
 C = float(PPC)
@@ -131,17 +131,32 @@ def as_seen(g: Glyph) -> Glyph | None:
     words changed in 9): he could not see what he had done.  A library therefore keeps, with
     such a word, the cuts it had until then (``meta["seen"]``: cuts, fit, letters without ink
     - ``wordcut.cut_words``, ``fixing.apply_cuts``).  The planner reads the word through them
-    (``Source.seen``), ``assemble`` takes the ink by the cuts as they are."""
+    (``Source.seen``), ``assemble`` takes the ink by the cuts as they are.
+
+    THE SAME FOR INK EDITED IN THE WINDOW (``fixing.put_ink``: erased, drawn): the boundaries
+    of a word, how dark its letters are, which of them have ink of their own are read off its
+    ink.  The library keeps the ink as it was written (``Glyph.was``) and the box it had
+    (``meta["as_written"]``); the planner reads those, ``assemble`` takes the ink as it is."""
     seen = (g.meta or {}).get("seen")
-    if not seen or seen.get("cuts") is None:
+    cut = bool(seen) and seen.get("cuts") is not None
+    if not cut and g.was is None:
         return None
     was = copy.copy(g)
-    was.cuts = [int(c) for c in seen["cuts"]]
-    was.meta = {k: v for k, v in g.meta.items() if k not in ("seen", "fit", "starved", "cuts")}
-    was.meta["cuts"] = "hand"
-    if seen.get("fit") is not None:
-        was.meta["fit"] = list(seen["fit"])
-    was.meta["starved"] = [int(k) for k in seen.get("starved") or []]
+    if cut:
+        was.cuts = [int(c) for c in seen["cuts"]]
+        was.meta = {k: v for k, v in g.meta.items() if k not in ("seen", "fit", "starved", "cuts")}
+        was.meta["cuts"] = "hand"
+        if seen.get("fit") is not None:
+            was.meta["fit"] = list(seen["fit"])
+        was.meta["starved"] = [int(k) for k in seen.get("starved") or []]
+    else:
+        was.meta = dict(g.meta)
+    if g.was is not None:
+        was.a, was.was = g.was, None
+        box = was.meta.pop("as_written", None)
+        if box:
+            was.ox, was.oy, was.w, was.asc, was.desc = (int(v) for v in box)
+        was.meta.pop("cut_from", None)
     return was
 
 
@@ -204,7 +219,7 @@ class Source:
         g = self.g
         self.up, _ = upright(g)
         self.marks, self.mark_list = find_marks(self.up, g.oy, ticks=bool(self.apos))
-        x0, _ = ink_span(self.up)
+        x0 = cuts_from(g, self.up)
         if self.apos and len(g.cuts) == self.n - 1:
             # of the low ticks only the one nearest to each apostrophe of the word is a mark; any
             # other is a part of a letter and stays in the body

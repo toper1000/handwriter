@@ -71,7 +71,10 @@ window has everything, and its first tab (*How to*) explains each step where you
 8. Something on the page looks wrong? On the *Result* tab tick **Inspect** and click the letter:
    the program shows which of your glyphs it is, or which pieces a word was put together from,
    with a button to stop using it. The tab *Glyphs* of the Libraries window shows every glyph
-   of the library for the same purpose: *Do not use*, *Erase ink*, *Letters...*, *Show its row*.
+   of the library for the same purpose: *Do not use*, *Letters...*, *Show its row* - and the ink
+   of a glyph can be mended there: *Draw ink* draws what is missing with the glyph's own ink,
+   *Erase ink* rubs out what does not belong to it, with Undo / Redo, in a picture you can zoom
+   and move; *Save* puts it into the library at once.
    *Letters...* shows a written word with every letter's ink in its own colour and the places
    where it is cut as lines you can drag: a word you never wrote is put together from such
    letters, so a badly cut one shows in other words. A cut you save counts at once (no *Build
@@ -347,9 +350,10 @@ harvest/         what is written where on every page (<page>.txt: symbol@pieces 
                  correction: hints/ (rows as really written, rows left out), exclude.txt (glyphs
                  not to be used), badletters.txt (letters not to be reused), wordcuts.txt (where
                  words are cut into letters), cuts.txt (touching ink separated by hand), edits/
-                 (ink erased from a glyph)
+                 (the ink of a glyph edited in the window: its picture now and as written)
 cache/           the prepared pages (ink, numbered pieces): the numbers in harvest/ refer to them
-library/         the built library the renderer loads: index.json, ink.npz
+library/         the built library the renderer loads: index.json, ink.npz (and edited.npz once
+                 the ink of a glyph was edited in the window)
 ```
 
 The built library is always made anew from the photos and the files in `harvest/`:
@@ -384,6 +388,35 @@ python -m handwriter build
 
 This adds the glyph (by where it came from, which is stable) to the library's
 `harvest/exclude.txt` - what *Do not use* in the window does.
+
+### Mending the ink of a glyph
+
+A glyph that came out of its page damaged - a tail cut off where two rows touched, a stroke of
+the next letter hanging on, a speck - is mended in the window: *Libraries...*, tab *Glyphs*, pick
+the glyph (or, from a rendered page: *Inspect*, click it, *Show it among the glyphs*). Its picture
+on the right can be zoomed with the wheel and moved (right button, or the left one with the tool
+*Move*).
+
+- *Draw ink*: the left button draws. What is drawn is not a line of a paint program: it is
+  made of the glyph's own strokes (clean stretches of them, laid along the way of the mouse),
+  so it is as wide, as dark and as grainy as the ink beside it. A stroke that begins on ink goes
+  on from it without a blob; one that begins on paper begins like a pen put down. A glyph with
+  too little stroke of its own - a dot, a comma - borrows from the glyphs written next to it on
+  its page, then from the long strokes of the library. The slider makes the pen thinner or thicker.
+- *Erase ink*: the left button rubs ink out; the slider sets the size of the eraser.
+- The picture changes under the mouse. *Undo* / *Redo* (Ctrl+Z, Ctrl+Y) go back and forward step
+  by step; *As written* is the glyph as its page gave it.
+- *Save* (Ctrl+S) records the ink in `harvest/edits/` of the library and puts it into the built
+  library at once - no *Build library*; the next render writes with it. A later build applies
+  the same edit again (if the page was analysed anew and the glyph is cut out of it differently,
+  the build says that the edit no longer fits).
+
+The box of the glyph follows its ink: a letter from which a neighbour's stroke was erased is as
+wide as its own ink, a tail drawn under the line reaches under the line. A written word whose ink
+was edited goes on being chosen for other words exactly as before - the library keeps its ink as
+written beside the edited one -, so a page rendered again with the same seed is written from the
+same pieces, with the mended ink. (Ink that was erased with a version before 2026-12-13 is still
+applied by every build; *As written* takes it back, and that one counts from the next build.)
 
 ### Correcting letter cuts in a word
 

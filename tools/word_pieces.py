@@ -74,8 +74,8 @@ def tile(s: Source, scale: float, ruler: bool = False) -> Image.Image:
         if k in s.bad:
             d.line([(X - 8, 44 + im.height), (X + 10, 60 + im.height)], fill=(0, 0, 0), width=2)
     if ruler:
-        from handwriter.wordcut import ink_span
-        x0, x1 = ink_span(s.up)
+        from handwriter.wordcut import cuts_from, ink_span
+        x0, x1 = cuts_from(s.g, s.up), ink_span(s.up)[1]
         for c in range(0, x1 - x0 + 1, 10):
             X = x_of(x0 + c)
             d.line([(X, 22), (X, 22 + (9 if c % 50 == 0 else 4))], fill=(0, 0, 0))

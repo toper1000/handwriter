@@ -101,6 +101,15 @@ def ink_span(a: np.ndarray) -> tuple[int, int]:
     return (int(cols.min()), int(cols.max()) + 1) if len(cols) else (0, a.shape[1])
 
 
+def cuts_from(g: Glyph, up: np.ndarray) -> int:
+    """The column of the upright raster ``up`` of the written word ``g`` from which its cuts are
+    counted: the left end of its ink - of its ink AS IT WAS WRITTEN.  Ink that the user erased
+    or drew at the left end of a word in the window moves that end (and a picture that grew
+    moves everything in it): ``meta["cut_from"]`` says by how much (``fixing.put_ink``), so that
+    every cut stays at the place of the word it was put at."""
+    return ink_span(up)[0] + int((g.meta or {}).get("cut_from", 0))
+
+
 def solid(img: np.ndarray) -> np.ndarray:
     """Ink mask on which pale stretches of a stroke and its ragged ends hold together: faint ink is ink."""
     m = (img > 0.15).astype(np.uint8)
@@ -198,7 +207,7 @@ def prepare_word(g: Glyph) -> Prepared:
     up, _ = upright(g)
     marks, _ = find_marks(up, g.oy, ticks=any(ch in APOSTROPHES for ch in g.text))
     body = np.where(marks > 0, 0, up).astype(np.float32)
-    x0, x1 = ink_span(up)
+    x0, x1 = cuts_from(g, up), ink_span(up)[1]
     b0, b1 = ink_span(body)
     chars = [g.text[i] for i in footprint(g.text)]
     p = Prepared(g, up, body, x0, x1, b0, b1, chars, cut_cost(body))

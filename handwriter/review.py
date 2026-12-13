@@ -263,7 +263,7 @@ def letters_picture(g, cuts: list[int] | None = None, scale: float = 1.0, pad: i
     img = Image.fromarray(rgb.astype(np.uint8))
     if scale != 1.0:
         img = img.resize((max(1, int(round(img.width * scale))), max(1, int(round(img.height * scale)))), Image.LANCZOS)
-    return LettersPicture(img, scale, pad, chars, cuts, lab is not None, starved, tied, span, int(ink_span(prep.up)[0]),
+    return LettersPicture(img, scale, pad, chars, cuts, lab is not None, starved, tied, span, int(prep.x0),
                           int(g.oy), rows, SLANT)
 
 

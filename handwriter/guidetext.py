@@ -102,9 +102,16 @@ letter. *Undo cut* takes the last cut back.
 GLYPHS_HELP = """\
 All your letters, symbols and written words as they went into the library. Look for the ones that are not \
 what they should be: half a letter, two letters in one, a neighbour's stroke hanging on, a blot.
-- *Do not use*: the glyph is left out of the library (the others of its kind are used instead).
-- *Erase ink*: paint over the ink that does not belong to the glyph (a stroke of the next letter, a speck), \
-then *Save*.
+- **The ink of a glyph can be mended** in its picture on the right. *Draw ink*: draw what is missing with \
+the left button - a tail that was cut off, a stroke that broke. The ink is the glyph's own (taken from its \
+other strokes), so it is as wide, as dark and as grainy as the rest; the slider makes the pen thinner or \
+thicker. *Erase ink*: rub out what does not belong to the glyph (a stroke of the next letter, a speck); the \
+slider sets the size of the eraser. The picture changes under the mouse. The wheel zooms, the right button \
+moves the picture (with *Move* the left one does). *Undo* / *Redo* (Ctrl+Z, Ctrl+Y) take steps back and \
+forward; *As written* brings the glyph back as your page gave it. **Save** (Ctrl+S) keeps the ink and puts \
+it into the library at once: the next render writes with it.
+- *Do not use*: the glyph is left out of the library (the others of its kind are used instead) - from the \
+next *Build library* on.
 - For a written word, *Letters...* shows how it is taken apart: every letter's ink in its own colour, and \
 the places where it is cut as lines. A word that was not in your template is written from such letters, so a \
 letter that carries a piece of its neighbour, or lost a piece to it, shows up in other words. **Drag a line** \
@@ -114,7 +121,7 @@ nothing about any other word; *Take my cuts back* undoes it. Saved cuts count fr
 a page rendered again with the same number (seed) is written from the same pieces as before, only with the \
 letter cut where you put it. If you came here from a word of a rendered page (*Inspect*, *Its letters...*), \
 that window shows the word with the new cut as soon as you save.
-Do not use and Erase ink take effect when the library is built again (*Build library*); cuts of letters and \
-forbidden letters work at once. (Only a word the library holds no cuts of yet waits for *Build library* \
-with its cuts: the window says so.)
+Saved ink, cuts of letters and forbidden letters work at once; *Do not use* takes effect when the library \
+is built again (*Build library* - the line beside the button says when something waits for it). (Only a \
+word the library holds no cuts of yet waits for *Build library* with its cuts: the window says so.)
 """
