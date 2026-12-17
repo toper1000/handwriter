@@ -286,6 +286,52 @@ def test_the_rows_tab_picks_what_has_no_ink_lets_go_and_cuts(app):
     assert "touches no ink" in win.status.cget("text") and len(fixing.ink_cuts(place, "W2")) == 1 and not tab.dividing
 
 
+def test_a_function_name_is_one_name_of_its_row_and_a_click_shows_all_of_it(app):
+    """"sin" is shown as three separate letters: s, i, n. When I click s, nothing is highlighted in
+    the row, as if no ink is assigned to it. Same with i. But when I click n, the whole "sin" is
+    highlighted" (user, 2026-12-17).  A name written in one go is ONE thing of its row."""
+    place = libraries.create("Anna")
+    inkpage.make(place)
+    a, b, g, d = (inkpage.piece_at(place, "W2", spot) for spot in ("А", "Б", "Г", "Д"))
+    bs = chr(92)
+    name = lambda ids: bs + "fn{" + " ".join(f"{ch}@{'+'.join(map(str, sorted(ids)))}" for ch in "sin") + "}"
+    f = place.harvest / "W2.txt"
+    lines = f.read_text(encoding="utf-8").splitlines()
+    lines[1] = f"L1: ${name([a, b])}$ Г@{g} Д@-"
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(2)
+    win.top.update()
+    tab = win.rows_tab
+    tab.only.set(False)
+    tab.go_to("W2", 1)
+    win.top.update()
+    assert [e.what for e in tab.picture.entries] == ["sin", "Г", "Д"]
+    assert tab.names.get("1.0", "end").split() == ["sin", "Г", "Д"]  # one name in the strip, not s, i, n
+    assert tab.picture.owner[a] == tab.picture.owner[b] == 0  # ... and all its ink is its own
+
+    def click(spot, ctrl=False):
+        x, y = inkpage.SPOTS[spot]
+        px, py = (x - tab.picture.box[0]) * tab.picture.view, (y - tab.picture.box[1]) * tab.picture.view
+        ex, ey = (px - tab.view.ox) * tab.view.scale, (py - tab.view.oy) * tab.view.scale
+        tab._pressed(SimpleNamespace(x=ex, y=ey))
+        tab._released(SimpleNamespace(x=ex, y=ey, state=0x0004 if ctrl else 0))
+    for spot in ("А", "Б"):  # a click on any of its ink picks the name
+        tab._escape()
+        click(spot)
+        assert tab.picked == 0 and "Correcting  sin" in tab.picked_label.cget("text")
+        assert tab.names.tag_cget("e0", "background") == "black"
+    tab._escape()
+    tab.pick(0)  # ... and so does a click on the name
+    assert tab.picked == 0
+    click("Д", ctrl=True)  # a piece given to the name is given to every letter of it
+    assert name([a, b, d]) in f.read_text(encoding="utf-8")
+    assert [(e.what, sorted(e.ids)) for e in fixing.entries(place, "W2", 1)] == [("sin", sorted([a, b, d])), ("Г", [g]), ("Д", [])]
+    click("Б", ctrl=True)  # ... and taken from every letter
+    assert name([a, d]) in f.read_text(encoding="utf-8")
+
+
 def test_a_row_that_was_left_out_is_used_again_with_the_same_button(app):
     """The button that leaves a row out says "Use this row again" on a row that is left out, and
     takes the user's word back (a stranger found no way to get such a row back)."""

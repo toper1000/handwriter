@@ -273,3 +273,69 @@ def test_pale_ink_before_the_rows_is_the_shadow_of_the_printed_lines_and_no_writ
     # with fewer than three rows nothing is known about where rows begin
     few = {k: v for k, v in rows_of.items() if v <= 2}
     assert left_of_the_rows(comps, few, PPC) == set()
+
+
+def test_a_table_is_read_as_a_table_and_its_rule_is_no_strike():
+    """A row of the template that is a table (F2, F3): "the whole row is grey, nothing is detected
+    ... looks crossed out (one stroke through the whole row): it was left out ... but it's a table,
+    not a crossed-out row" (user, 2026-12-17).  The strokes that rule it are found and are no
+    writing; where they stand says which cell a piece of ink is in, the top row first."""
+    from types import SimpleNamespace as Piece
+    from tools.template_math import Blob, crossed_out, table_items
+
+    def page(rules: str):
+        """A table of two rows and four columns, 9 cells wide; ``rules``: how it is ruled."""
+        labels = np.zeros((7 * PPC, 12 * PPC), np.int32)
+        comps: dict[int, Piece] = {}
+
+        def ink(number: int, x0: int, y0: int, x1: int, y1: int) -> None:
+            labels[y0:y1, x0:x1] = number
+            old = comps.get(number)
+            if old is not None:
+                x0, y0, x1, y1 = min(x0, old.x0), min(y0, old.y0), max(x1, old.x1), max(y1, old.y1)
+            comps[number] = Piece(x0=x0, y0=y0, x1=x1, y1=y1, area=int((labels == number).sum()))
+        cells = {}
+        number = 10
+        for r, y in enumerate((170, 520)):  # the two rows of cells: something like «x_i», then three numbers
+            for c, x in enumerate((180, 480, 760, 1040)):
+                cells[(r, c)] = [number + 1, number + 2]
+                ink(number + 1, x, y, x + 70, y + 110)  # a letter or a digit ...
+                ink(number + 2, x + 95, y + (60 if c == 0 else 85), x + 115, y + (130 if c == 0 else 125))  # ... its index, or a comma
+                if r == 1 and c:  # (0,1: a second digit behind the comma)
+                    ink(number + 3, x + 135, y, x + 190, y + 110)
+                    cells[(r, c)].append(number + 3)
+                number += 10
+        across = lambda n: [ink(n, x, 395 + (x - 120) // 45, x + 15, 403 + (x - 120) // 45) for x in range(120, 1290, 15)]  # (not level: 26 px lower at its end)
+        down = lambda n, x, top=110, foot=700: ink(n, x, top, x + 8, foot)
+        if rules == "grid":  # the strokes touch: ONE piece of ink
+            across(1)
+            for x in (400, 690, 970):
+                down(1, x)
+        elif rules == "strokes":  # seven strokes that do not touch: the columns are parted row by row
+            across(1)
+            for k, x in enumerate((400, 690, 970)):
+                down(2 + k, x, 110, 380)
+                down(5 + k, x, 440, 700)
+        elif rules == "frame":  # the grid, and a frame round the table
+            across(1)
+            for x in (400, 690, 970, 110, 1290):
+                down(1, x)
+            for y in (100, 700):
+                ink(1, 110, y, 1298, y + 8)
+        elif rules == "one":  # only the stroke between the two rows
+            across(1)
+        prep = Piece(labels=labels, comps=comps, ppc=PPC)
+        return prep, [Blob(prep, i) for i in sorted(comps)], cells
+
+    for rules, strokes in (("grid", [1]), ("strokes", [1, 2, 3, 4, 5, 6, 7]), ("frame", [1]), ("one", [1])):
+        prep, blobs, cells = page(rules)
+        assert crossed_out(blobs, 8), rules  # (the rule IS one stroke through the whole row: what the table was taken for)
+        read = table_items(prep, blobs, 2, 4)
+        assert read is not None, rules
+        items, found, stands = read
+        assert sorted(found) == strokes, rules
+        assert [sorted(b.id for b in it) for it in items] == [cells[(r, c)] for r in (0, 1) for c in range(4)], rules
+        assert abs(stands[0] - 225 / PPC) < 0.05 and abs(stands[1] - 575 / PPC) < 0.05  # the line of each row of cells: the middle of its writing
+    # fewer pieces of ink than cells: no table can be read
+    prep, blobs, cells = page("grid")
+    assert table_items(prep, [b for b in blobs if b.id in (1, 11, 12, 21, 22)], 2, 4) is None

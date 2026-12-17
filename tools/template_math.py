@@ -536,11 +536,96 @@ def read_hints(page: str) -> tuple[dict[int, str], set[int]]:
     return out, junk
 
 
+def table_items(prep: PagePrep, blobs: list[Blob], n_rows: int, n_cols: int) -> tuple[list[list[Blob]], list[int], list[float]] | None:
+    """A row of the template that is a TABLE (``TABLE: x_i & 1 & 2 \\\\ p_i & 0{,}1 & 0{,}9``): (the
+    ink of its cells - top row first, as the manifest names them -, the pieces of ink that are
+    its rules, for every row of cells its line).  None: fewer pieces of ink than cells.
+
+    The line of a row of cells is what ``prep.lines`` is for any other row, the MIDDLE of its
+    writing - not where the writing stands: ``deal`` asks whether a comma lies under that line
+    and an index under it, and measured from the feet of the digits every comma and every index
+    of a table was "too high" (the friend's table: eight doubts, five of them its commas).
+
+    The rules are what is too long to be in a cell: a piece of ink more than 0.6 of the table
+    wide (the stroke between the rows - or the whole grid, where the strokes touch: one piece),
+    or more than half of it tall and thin (a stroke between two columns), or a stroke between
+    two cells of one row: a cell and a half tall and far thinner for its height than anything
+    that is written (a «1» is a third as wide as it is tall, a stroke a twentieth).  They are not
+    harvested (a table of a rendered page is ruled with strokes made for its size) and go to the
+    junk of the page.  Until 2026-12-17 a table had no reading of its own: its cells were looked
+    for as items side by side along the row - there are two rows of them -, and before that
+    could go wrong the long rule had the whole row left out as "crossed out (one stroke
+    through the whole row)".
+
+    Where the rules stand says which cell a piece of ink is in: between which two of the strokes
+    that cross the table from side to side, between which two that cross it from top to
+    bottom (a stroke along the edge of the table is its frame).  A table whose rules cannot be
+    counted that way - one is missing, two ran together - is divided by its ink alone: into
+    rows where the ink is furthest apart up and down, each row into cells at its widest gaps."""
+    if len(blobs) < n_rows * n_cols:
+        return None
+    left, right = min(b.l for b in blobs), max(b.r for b in blobs)
+    top, bottom = min(b.t for b in blobs), max(b.b for b in blobs)
+    wide, tall = right - left, bottom - top
+    rules = [b for b in blobs if b.w > 0.6 * wide or (b.h > 0.55 * tall and b.h > 1.6 and b.w < 0.35 * b.h)
+             or (b.h >= 1.4 and b.w < 0.16 * b.h)]
+    ink = [b for b in blobs if b not in rules]
+    if len(ink) < n_rows * n_cols:
+        return None
+    across: list[float] = []  # where a rule crosses the table from side to side (v, cells of the raster) ...
+    down: list[float] = []  # ... and from top to bottom (u)
+    if rules:
+        import cv2
+        p = prep.ppc
+        x0, x1, y0, y1 = int(left * p), int(right * p) + 1, int(top * p), int(bottom * p) + 1
+        mask = np.isin(prep.labels[y0:y1, x0:x1], [b.id for b in rules]).astype(np.uint8)
+        reach = int(0.25 * p)  # (a stroke drawn by hand is not level: it counts within a quarter of a cell)
+
+        def lines(m: np.ndarray, least: float) -> list[float]:
+            """The middles of the runs of columns of ``m`` that are full to ``least``."""
+            full = np.concatenate([[False], m.mean(0) >= least, [False]])
+            edge = np.diff(full.astype(np.int8))
+            return [0.5 * (s + e) for s, e in zip(np.where(edge == 1)[0], np.where(edge == -1)[0])]
+        smeared = np.asarray(cv2.dilate(mask, np.ones((2 * reach + 1, 1), np.uint8)))
+        across = [top + y / p for y in lines(smeared.T, 0.6)]
+        smeared = np.asarray(cv2.dilate(mask, np.ones((1, 2 * reach + 1), np.uint8)))
+        down = [left + x / p for x in lines(smeared, 0.5)]
+    inner = lambda marks, a, b: [m for m in marks if a + 0.45 < m < b - 0.45]  # (not the frame of the table)
+    across, down = inner(across, top, bottom), inner(down, left, right)
+    # rows of cells
+    if len(across) == n_rows - 1:
+        row_of = lambda b: sum(b.cy > y for y in across)
+    else:
+        by_y = sorted(ink, key=lambda b: b.cy)
+        gaps = sorted(range(1, len(by_y)), key=lambda i: by_y[i].cy - by_y[i - 1].cy, reverse=True)[:n_rows - 1]
+        cuts = sorted(0.5 * (by_y[i].cy + by_y[i - 1].cy) for i in gaps)
+        row_of = lambda b: sum(b.cy > y for y in cuts)
+    rows: list[list[Blob]] = [[] for _ in range(n_rows)]
+    for b in ink:
+        rows[min(row_of(b), n_rows - 1)].append(b)
+    items: list[list[Blob]] = []
+    bases: list[float] = []
+    for r in rows:
+        if len(down) == n_cols - 1:
+            cells: list[list[Blob]] = [[] for _ in range(n_cols)]
+            for b in sorted(r, key=lambda b: b.l):
+                cells[min(sum(b.cx > x for x in down), n_cols - 1)].append(b)
+        else:
+            cut = split_items(r, n_cols)
+            if cut is None:
+                return None
+            cells = cut[0]
+        items += cells
+        mids = [b.cy for b in r if b.h >= 0.45] or [b.cy for b in r]
+        bases.append(float(np.median(mids)) if mids else 0.5 * (top + bottom))
+    return items, [b.id for b in rules], bases
+
+
 def crossed_out(blobs: list[Blob], n_items: int) -> bool:
     """A row of several items struck out with one long stroke: the stroke joins the items, so one
     piece of ink spans most of the row - which no item of a row of items does (they stand a cell
     apart).  Not asked of rows with fewer than four items: one formula may well be one piece of
-    ink under a long fraction bar."""
+    ink under a long fraction bar.  And never of a table: its rule is such a stroke."""
     if n_items < 4 or not blobs:
         return False
     extent = max(b.r for b in blobs) - min(b.l for b in blobs)
@@ -609,8 +694,8 @@ def propose(page: str, force: bool, auto_crossed: bool = False) -> list[str]:
         if k >= len(rows):
             notes.append(f"L{line}: no row of the manifest left for it ({len(ids)} blobs)")
             continue
-        if auto_crossed and hint is None and crossed_out([Blob(prep, i) for i in ids if i not in hint_junk
-                                                         and prep.comps[i].area >= SPECK], len(rows[k].cells)):
+        if auto_crossed and hint is None and rows[k].table is None \
+                and crossed_out([Blob(prep, i) for i in ids if i not in hint_junk and prep.comps[i].area >= SPECK], len(rows[k].cells)):
             junk += ids
             text.append(f"# L{line}: crossed out (found by the program)")
             notes.append(f"L{line}: looks crossed out (one stroke through the whole row): it was left out")
@@ -623,15 +708,25 @@ def propose(page: str, force: bool, auto_crossed: bool = False) -> list[str]:
         junk += [b.id for b in specks]
         vc = float(prep.lines[line] - prep.v0)
         cells = row.cells
-        cut = split_items(blobs, len(cells))
-        if cut is None:
-            notes.append(f"L{line}: {len(blobs)} blobs for {len(cells)} items")
-            continue
-        items, clear = cut
-        if clear < 1.6:
-            notes.append(f"L{line}: the items are not clearly apart (ratio {clear:.1f}): check where the row was cut")
+        stands = [vc] * len(cells)  # the line every item stands on
+        if row.table is not None:  # a table: its rules are no writing, its cells are the items
+            read = table_items(prep, blobs, len(row.table), len(row.table[0]))
+            if read is None:
+                notes.append(f"L{line}: {len(blobs)} blobs for the {len(cells)} cells of the table")
+                continue
+            items, rules, bases = read
+            junk += rules
+            stands = [bases[j // len(row.table[0])] for j in range(len(cells))]
+        else:
+            cut = split_items(blobs, len(cells))
+            if cut is None:
+                notes.append(f"L{line}: {len(blobs)} blobs for {len(cells)} items")
+                continue
+            items, clear = cut
+            if clear < 1.6:
+                notes.append(f"L{line}: the items are not clearly apart (ratio {clear:.1f}): check where the row was cut")
         parts = []
-        for cell, bl in zip(cells, items):
+        for cell, bl, vc in zip(cells, items, stands):
             math = cell.kind == "math"
             clean, syms = item_syms(cell.src, math)
             cost = match_item(clean, syms, bl) if any(sy.structured for sy in syms) else assign_item(syms, bl, vc)

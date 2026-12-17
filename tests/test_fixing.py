@@ -280,3 +280,80 @@ def test_cuts_set_in_the_window_change_their_own_word_only(place):
     lib, log = inkwords.library(), []
     cut_words(lib, log=log)
     assert sum("ignored" in ln for ln in log) == 2 and {g.origin: g.cuts for g in lib.glyphs} == {k: v[0] for k, v in a.items()}
+
+
+def test_a_function_name_written_in_one_go_is_one_thing_of_its_row(place):
+    """«sin» stood in the tab Rows as three letters s, i, n: "When I click s, nothing is
+    highlighted in the row ... Same with i. But when I click n, the whole "sin" is highlighted"
+    (user, 2026-12-17).  The alignment gives every letter of such a name ALL its pieces (the
+    letters are not cut apart); to the user it is one thing with one lot of ink."""
+    bs = chr(92)
+    f = place.harvest / "A3.txt"
+    f.write_text("# A3\nL1: $" + bs + "fn{s@4+5+6 i@4+5+6 n@4+5+6}$   $" + bs + "fn{c@7 o@8 s@9}$   $" + bs + "fn{l@- i@- m@-}_{n@10 "
+                 + bs + "to@11 0@12}$   $x@13$\n", encoding="utf-8")
+    got = fixing.entries(place, "A3", 1)
+    assert [(e.index, e.what, e.ids, e.more) for e in got] == [
+        (0, "sin", [4, 5, 6], 2),  # one piece: one thing
+        (3, "c", [7], 0), (4, "o", [8], 0), (5, "s", [9], 0),  # letters that stand apart: each its own
+        (6, "lim", [], 2),  # no ink yet: the name is still one thing
+        (9, "n", [10], 0), (10, bs + "to", [11], 0), (11, "0", [12], 0), (12, "x", [13], 0)]
+    # ink given to the name is given to every letter of it - and taken from what had it
+    fixing.assign(place, "A3", 1, 0, [4, 5, 6, 13])
+    fixing.assign(place, "A3", 1, 6, [20, 21])
+    text = f.read_text(encoding="utf-8")
+    assert bs + "fn{s@4+5+6+13 i@4+5+6+13 n@4+5+6+13}" in text and bs + "fn{l@20+21 i@20+21 m@20+21}" in text and "$x@-$" in text
+    fixing.assign(place, "A3", 1, 4, [8, 30])  # (a letter of a name whose letters stand apart)
+    assert bs + "fn{c@7 o@8+30 s@9}" in f.read_text(encoding="utf-8")
+    fixing.junk(place, "A3", [5])  # a piece that is no writing goes from every letter
+    assert bs + "fn{s@4+6+13 i@4+6+13 n@4+6+13}" in f.read_text(encoding="utf-8")
+    again = fixing.entries(place, "A3", 1)
+    assert [(e.what, e.ids) for e in again][:1] == [("sin", [4, 6, 13])] and again[4].what == "lim" and again[4].ids == [20, 21]
+    # a name of which one letter was given a piece alone (by the window as it was): still one thing, with all of it
+    f.write_text("# A3\nL1: $" + bs + "fn{s@4+5 i@4+5 n@4+5+6}$\n", encoding="utf-8")
+    assert [(e.what, e.ids, e.more) for e in fixing.entries(place, "A3", 1)] == [("sin", [4, 5, 6], 2)]
+    # the reader of the build takes such a file
+    from handwriter.harvest import load_alignment
+    assert not load_alignment(f).errors
+
+
+def test_the_picture_of_a_row_holds_all_its_ink_and_names_it_under_the_ink(place, monkeypatch):
+    """"There's a row with "F(x) =" and a big curly brace that joins 3 expressions ... only two
+    expressions are visible, the third one and the bottom of the brace are cut off, so in the Rows
+    tab it's physically impossible to select the third expression" (user, 2026-12-17).  The row
+    was whole; its picture was a band four cells tall."""
+    ppc, bs = 128, chr(92)
+    labels = np.zeros((12 * ppc, 14 * ppc), np.int32)
+    comps = {}
+
+    def piece(i: int, x: int, y: int, w: int = 90, h: int = 90) -> None:
+        labels[y:y + h, x:x + w] = i
+        comps[i] = SimpleNamespace(id=i, line=1, area=w * h, x0=x, x1=x + w, y0=y, y1=y + h, cx=x + w / 2, cy=y + h / 2)
+    piece(1, 200, 700)  # F
+    piece(2, 420, 380, w=40, h=780)  # the brace: over three lines of writing
+    piece(3, 520, 400)  # the first line, above the band of a plain row ...
+    piece(4, 520, 720)
+    piece(5, 520, 1050)  # ... and the third, below it
+    piece(6, 700, 1050)
+    prep = SimpleNamespace(comps=comps, labels=labels, amount=(labels > 0).astype(np.float32) * 1.2, lines=[2.0, 6.0],
+                           ppc=ppc, u0=0.0, v0=0.0)
+    monkeypatch.setattr(review, "_prep", lambda place, page: prep)
+    (place.harvest / "F2.txt").write_text("# F2\nL1: $F@1 = " + bs + "begin@2{cases} a@3 " + bs + bs + " b@4 " + bs + bs + " c@5 ,@6 "
+                                          + bs + "end{cases}$\n", encoding="utf-8")
+    pic = review.row_picture(place, "F2", 1)
+    x0, y0, x1, y1 = pic.box
+    assert y0 <= 380 - 30 and y1 >= 1140 + 30  # all of the brace, the first line and the third
+    assert (6.0 - 2.1) * ppc > 400 and (6.0 + 1.9) * ppc < 1050  # (the band of a plain row holds neither)
+    at = lambda i: ((comps[i].cx - x0) * pic.view, (comps[i].cy - y0) * pic.view)
+    assert [pic.blob_at(*at(i)) for i in (1, 2, 3, 4, 5, 6)] == [1, 2, 3, 4, 5, 6]  # every piece can be clicked
+    # the names: «a», «b», «c» stand one under the other, as their ink does - three lines of names
+    ink_h = int((y1 - y0) * pic.view)
+    assert pic.image.height == ink_h + 30 + 2 * 20
+    # a plain row is the band it was, with one line of names
+    comps.clear()
+    labels[:] = 0
+    for k in range(4):
+        piece(10 + k, 200 + 220 * k, 700)
+    (place.harvest / "F2.txt").write_text("# F2\nL1: $a@10$   $b@11$   $c@12$   $d@13$\n", encoding="utf-8")
+    plain = review.row_picture(place, "F2", 1)
+    assert plain.box[1] == int((6.0 - 2.1) * ppc) and plain.box[3] == int((6.0 + 1.9) * ppc)
+    assert plain.image.height == int((plain.box[3] - plain.box[1]) * plain.view) + 30

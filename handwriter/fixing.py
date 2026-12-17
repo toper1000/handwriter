@@ -605,11 +605,43 @@ _ANN = re.compile(r"@(-|\d+(?:\+\d+)*)")
 
 @dataclass
 class Entry:
-    """One annotated symbol (or word) of a row of ``harvest/<page>.txt``, in the order it stands there."""
+    """One thing of a row of ``harvest/<page>.txt`` that has ink of its own, in the order it
+    stands there: a symbol, a word - or a function name written in one go (``_names``)."""
 
-    index: int
+    index: int  # the number of its annotation in the row (of its first one, if it has several)
     what: str  # the text right before its annotation (the symbol or word, as far as it can be told)
     ids: list[int]  # its pieces of ink; empty = "@-", none
+    more: int = 0  # annotations after the first that are the same thing (the other letters of a function name)
+
+
+_FN = re.compile(r"\\fn\{([^{}]*)\}")
+
+
+def _names(body: str) -> dict[int, tuple[int, str]]:
+    """The function names of a row that are ONE piece of ink: number of the first annotation of
+    the name -> (how many annotations it has, the name).
+
+    A function name is spelled letter by letter, ``\\fn{s@1 i@2+3 n@4}``, so that a name whose
+    letters stand apart gives the name AND its letters.  A name written in one go cannot be cut
+    into letters: every letter is given ALL the pieces of the name, ``\\fn{s@5+6+7 i@5+6+7
+    n@5+6+7}`` (docs/alignment-format.md; the analysis of a template page always writes names
+    so).  To the user that is one thing, «sin», with one lot of ink - not three letters that
+    share it.  (Until 2026-12-17 the tab Rows listed s, i, n: a click on «s» or «i» showed
+    nothing, a click on «n» the whole name - each piece was counted to the last letter that
+    named it - and ink given to one letter was taken from the other two.)  A name counts as one
+    piece when its letters share ink, or when none of them has any."""
+    out: dict[int, tuple[int, str]] = {}
+    marks = [m.start() for m in _ANN.finditer(body)]
+    for m in _FN.finditer(body):
+        inside = list(_ANN.finditer(m.group(1)))
+        if len(inside) < 2:
+            continue
+        sets = [set() if a.group(1) == "-" else set(a.group(1).split("+")) for a in inside]
+        joined = all(not s for s in sets) or all(sets[k] & sets[k + 1] for k in range(len(sets) - 1))
+        if joined:
+            first = sum(1 for at in marks if at < m.start(1))
+            out[first] = (len(inside), re.sub(r"\s+", "", _ANN.sub("", m.group(1))))
+    return out
 
 
 def _row(place: Place, page: str, line: int) -> tuple[list[str], int]:
@@ -624,27 +656,36 @@ def _row(place: Place, page: str, line: int) -> tuple[list[str], int]:
 def entries(place: Place, page: str, line: int) -> list[Entry]:
     lines, i = _row(place, page, line)
     body = lines[i].split(":", 1)[1]
-    out, last = [], 0
+    names = _names(body)
+    out, last, skip = [], 0, 0
     for k, m in enumerate(_ANN.finditer(body)):
-        what = re.split(r"[\s{}$]+", body[last:m.start()].strip())[-1] if body[last:m.start()].strip() else ""
-        out.append(Entry(k, what, [] if m.group(1) == "-" else [int(v) for v in m.group(1).split("+")]))
-        last = m.end()
+        text, last = body[last:m.start()].strip(), m.end()
+        if skip:  # (another letter of a name that is one piece: its ink is the name's)
+            skip -= 1
+            out[-1].ids = sorted(set(out[-1].ids) | ({int(v) for v in m.group(1).split("+")} if m.group(1) != "-" else set()))
+            continue
+        what = re.split(r"[\s{}$]+", text)[-1] if text else ""
+        ids = [] if m.group(1) == "-" else [int(v) for v in m.group(1).split("+")]
+        if k in names:
+            skip, what = names[k][0] - 1, names[k][1]
+        out.append(Entry(k, what, ids, skip))
     return out
 
 
 def assign(place: Place, page: str, line: int, index: int, ids: list[int] | set[int]) -> None:
     """Entry ``index`` of row ``line`` is made of exactly these pieces of ink (blob numbers of the
     prepared page).  A piece given to it is taken from whatever else in the row had it, and from
-    the page's junk."""
+    the page's junk.  (A function name that is one piece: every letter of it gets them.)"""
     ids = sorted(set(int(v) for v in ids))
     lines, i = _row(place, page, line)
     head, body = lines[i].split(":", 1)
+    same = range(index, index + _names(body).get(index, (1, ""))[0])
     k = -1
 
     def swap(m: re.Match) -> str:
         nonlocal k
         k += 1
-        if k == index:
+        if k in same:
             return "@" + ("+".join(map(str, ids)) if ids else "-")
         if m.group(1) == "-":
             return m.group(0)

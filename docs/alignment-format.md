@@ -90,6 +90,9 @@ More structures (they occur on the template pages A7, A8, F1, F2):
   (an underline under a WORD is written `\underline{Відповідь@a:@b}` and its stroke goes to `J:`)
 - on a template page the items of a row are kept apart: each in its own `$…$`, three spaces between
   them (`$\frac@1{1@2}{2@3}$   $\frac@4{1@5}{3@6}$`); only a row that is ONE formula is one `$…$`
+- a table of a template page is ONE row: every cell an item of its own, the upper row of cells first
+  (`$x@1_{i@2+3}$   $1@4$   $2@5$   $p@6_{i@7+8}$   $0@9 {,@10}1@11$   $0@12 {,@13}9@14$`); the
+  strokes that rule it are no writing and go to `J:` (a table on a written page is ruled anew)
 
 Spaces never matter. Use `\varphi` for the letter phi and `\cdot` for a multiplication dot.
 Transcribe **what is written**, including the author's slips; do not correct the mathematics.

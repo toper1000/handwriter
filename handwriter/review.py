@@ -91,6 +91,15 @@ def row_picture(place: Place, page: str, line: int, picked: int | None = None, v
     ub = (max(xe) / prep.ppc if xe else 20.0) + prep.u0 + 1.0
     box = band(prep, line, ua, ub)
     x0, y0, x1, y1 = box
+    # ALL the ink of the row is in the picture.  The band is as tall as a row of words or of
+    # plain formulas (four cells); a system of three lines, a table are taller - their last
+    # line was not in the picture and could not be clicked.
+    tall = [c for c in mine if c.area >= 150 or c.id in owner] + [prep.comps[b] for b in owner if b in prep.comps]
+    if tall:
+        rim = int(0.4 * prep.ppc)
+        y0 = max(min(y0, int(min(c.y0 for c in tall)) - rim), 0)
+        y1 = min(max(y1, int(max(c.y1 for c in tall)) + rim), prep.amount.shape[0])
+        box = (x0, y0, x1, y1)
     loose = sorted(c.id for c in mine if c.id not in owner and c.id not in junk and c.area >= 150)
 
     def colour(i: int):
@@ -101,20 +110,42 @@ def row_picture(place: Place, page: str, line: int, picked: int | None = None, v
         return LOOSE if i in loose or i in also_loose else OTHER
     img = Image.fromarray(tinted(prep, box, colour))
     img = img.resize((max(1, int(img.width * view)), max(1, int(img.height * view))), Image.LANCZOS)
-    foot = Image.new("RGB", (img.width, img.height + 30), "white")
-    foot.paste(img, (0, 0))
-    draw = ImageDraw.Draw(foot)
+    # What each entry is, under its ink - and in lines, as the ink stands: a row with several
+    # lines of writing (a system, a table, a fraction over a fraction) gets a line of names for
+    # each (at most four), so that the names of its second line stand under those of the first.
+    # In one line they were pushed out to the right end, under nothing.  A name that would
+    # stand on another one goes a line down, or - on the last line - moves right.
     f = font(15)
-    last = -10
-    for e in entries:  # what each entry is, under its ink
-        if not e.ids or not all(b in prep.comps for b in e.ids):
-            continue
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    named = [e for e in entries if e.ids and all(b in prep.comps for b in e.ids)]
+    middle = {e.index: sum(0.5 * (prep.comps[b].y0 + prep.comps[b].y1) for b in e.ids) / len(e.ids) for e in named}
+    line_of, top, k = {}, None, -1
+    for e in sorted(named, key=lambda e: middle[e.index]):  # (a line of writing: what lies within 0.9 cell below its highest ink)
+        if top is None or middle[e.index] - top > 0.9 * prep.ppc:
+            top, k = middle[e.index], min(k + 1, 3)
+        line_of[e.index] = k
+    names: list[tuple[int, int, str, int]] = []  # (line, x, text, entry)
+    taken: list[list[tuple[int, int]]] = [[] for _ in range(k + 1)] or [[]]  # for every line of names: where names stand
+    for e in named:
         cx = int((sum(prep.comps[b].cx for b in e.ids) / len(e.ids) - x0) * view)
         text = e.what or "?"
-        tw = int(draw.textlength(text, font=f))
-        tx = max(last + 6, min(max(0, cx - tw // 2), foot.width - tw))
-        draw.text((tx, img.height + 6), text, fill=PICKED if e.index == picked else COLOURS[e.index % len(COLOURS)], font=f)
-        last = tx + tw
+        tw = int(probe.textlength(text, font=f))
+        tx = min(max(0, cx - tw // 2), max(img.width - tw, 0))
+        free = lambda j, x: all(x + tw + 5 <= a or x >= b + 5 for a, b in taken[j])
+        j = next((j for j in range(line_of[e.index], len(taken)) if free(j, tx)), None)
+        if j is None and len(taken) < 4:
+            taken.append([])
+            j = len(taken) - 1
+        if j is None:
+            j = len(taken) - 1
+            tx = max(b for _, b in taken[j]) + 6
+        names.append((j, tx, text, e.index))
+        taken[j].append((tx, tx + tw))
+    foot = Image.new("RGB", (img.width, img.height + 30 + 20 * (len(taken) - 1)), "white")
+    foot.paste(img, (0, 0))
+    draw = ImageDraw.Draw(foot)
+    for j, tx, text, index in names:
+        draw.text((tx, img.height + 6 + 20 * j), text, fill=PICKED if index == picked else COLOURS[index % len(COLOURS)], font=f)
     return RowPicture(foot, box, view, prep.labels[y0:y1, x0:x1], entries, owner, loose, junk,
                       (prep.u0, prep.v0, prep.ppc))
 

@@ -78,7 +78,9 @@ or very upright writing, or very large letters, will need more looking after in 
 ROWS_HELP = """\
 Each row of your page is shown as the program understands it: every piece of ink has the colour of the \
 letter, word or symbol it was given to (named under the row). Red ink belongs to nothing; light grey ink was \
-taken for a speck or a crossed-out bit.
+taken for a speck or a crossed-out bit - and so are the lines of a table: they are not taken from your page \
+(a table is ruled anew for every page that is written). A name like sin, cos, lim is ONE thing with all its \
+ink: its letters are written in one go and are not parted.
 - If the row holds something else than the template (you crossed a word out, wrote "10" for a word, skipped \
 something): type what is REALLY written, word for word, into the field and press *Analyse again*. Write ~ \
 for a crossed-out bit.
