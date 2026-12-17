@@ -81,6 +81,10 @@ letter, word or symbol it was given to (named under the row). Red ink belongs to
 taken for a speck or a crossed-out bit - and so are the lines of a table: they are not taken from your page \
 (a table is ruled anew for every page that is written). A name like sin, cos, lim is ONE thing with all its \
 ink: its letters are written in one go and are not parted.
+- A row the program is not sure of is orange, and the line over the picture says what it doubts (a "4" written \
+in two strokes, an index that stands high ...). You looked and every piece of ink has the right colour? Press \
+*This row is right*: the row is no longer doubted. Nothing else changes - a doubt is only advice, a doubted row \
+is used like any other - and the same button, now *Take that back*, makes it a row to look at again.
 - If the row holds something else than the template (you crossed a word out, wrote "10" for a word, skipped \
 something): type what is REALLY written, word for word, into the field and press *Analyse again*. Write ~ \
 for a crossed-out bit.

@@ -79,6 +79,7 @@ class Sym:
         self.blobs: list[int] = []
         self.unit: tuple = (pos, label)
         self.structured = False
+        self.doubt: list[str] = []  # what about it made the program unsure, in words (``doubts``)
 
     @property
     def typical(self) -> int:
@@ -87,6 +88,50 @@ class Sym:
     @property
     def most(self) -> int:
         return max(MOST.get(self.label, 2), self.typical)
+
+
+NAMED = {"fracbar": "the fraction bar", "radical": "the root sign", "casesbrace": "the curly brace",
+         "overline": "the bar over it", "hat": "the hat", "tilde": "the tilde", "vec": "the arrow over it",
+         "underline": "the line under it", "evalbar": "the tall bar", "comma": "the comma", "period": "the full stop",
+         "ldots": "the dots", "prime": "the prime", "degree": "the degree sign"}
+
+
+def called(s: Sym, group: bool = False) -> str:
+    """A symbol as the user is told about it: the sign itself, with what it is where that helps
+    ("the index «i»", "the comma"); ``group``: the whole unit it belongs to (a function name)."""
+    from handwriter.symbols import BY_LABEL
+    label = s.unit[1] if group and s.fn is not None else s.label
+    if label in NAMED:
+        return NAMED[label]
+    if label.startswith(("fn:", "word:")):
+        name = label.split(":", 1)[1]
+    else:
+        entry = BY_LABEL.get(label)
+        name = (entry.unicode[:1] if entry is not None and entry.unicode else "") or label
+    return {"sub": "the index ", "sup": "the exponent "}.get(s.role, "") + "«" + name + "»"
+
+
+def doubts(s: Sym, part: list[Blob], shared: bool, vc: float) -> list[str]:
+    """Why a symbol that ``deal`` gave ``part`` cost something - the terms of its price there, one
+    sentence each.  (Read off the assignment that was chosen: nothing is dealt differently.)"""
+    name = called(s)
+    if shared:
+        return [f"{name} has no ink of its own: it touches the symbol before it (one piece of ink for both)"]
+    out: list[str] = []
+    c = len(part)
+    if c != s.typical:
+        out.append(f"{name} is in {c} piece{'s' if c != 1 else ''} of ink (usually {s.typical})")
+    cy = float(np.mean([b.cy for b in part]))
+    low = s.label in LOW or (s.label not in HIGH and s.role == "sub")  # (it belongs under the middle of the row ...)
+    high = s.label in HIGH or (s.label not in LOW and s.role == "sup")  # (... over it)
+    kind = "an index" if s.role == "sub" and s.label not in LOW else "an exponent" if s.role == "sup" and s.label not in HIGH else "it"
+    if low and (vc + 0.05) - cy > 0:
+        out.append(f"{name} stands higher than {kind} usually does")
+    elif high and cy - (vc - 0.05) > 0:
+        out.append(f"{name} stands lower than {kind} usually does")
+    if c > 1 and max(b.r for b in part) - min(b.l for b in part) > 1.1:
+        out.append(f"the pieces of {name} lie far apart")
+    return out
 
 
 def item_syms(src: str, math: bool) -> tuple[str, list[Sym]]:
@@ -197,7 +242,7 @@ def deal(syms: list[Sym], blobs: list[Blob], vc: float) -> tuple[float, list[lis
 def assign_item(syms: list[Sym], blobs: list[Blob], vc: float) -> float | None:
     """Give the blobs of an item to its symbols.  Returns the cost (0 = came out evenly; None = could not)."""
     for s in syms:
-        s.blobs = []
+        s.blobs, s.doubt = [], []
     rest = list(blobs)
     marks = [s for s in syms if s.label in MARKS]
     if marks:
@@ -231,14 +276,17 @@ def assign_item(syms: list[Sym], blobs: list[Blob], vc: float) -> float | None:
             best = (res[0], seq, res[1])
     if best is None:
         return None
+    before: list[Blob] = []
     for s, part in zip(best[1], best[2]):
         s.blobs = [b.id for b in part]
+        s.doubt = doubts(s, part, len(part) == 1 and any(b is part[0] for b in before), vc)
+        before = part
     if not marks and all(s.fn is not None and s.pos == syms[0].pos for s in syms):
         # A function name is taken as one piece: its letters run into each other, and a letter cut
         # out of it under the wrong name would be a wrong symbol on a page some day.  (The letters
         # themselves are on the page of Latin letters.)
         for s in syms:
-            s.blobs = [b.id for b in rest]
+            s.blobs, s.doubt = [b.id for b in rest], []
         return 0.0
     return best[0]
 
@@ -400,7 +448,7 @@ def match_item(clean: str, syms: list[Sym], blobs: list[Blob]) -> float | None:
     """Give the blobs of an item with a structure to its symbols by where they lie.
     Returns the cost (0 = every symbol has the number of blobs it is usually written with)."""
     for sy in syms:
-        sy.blobs = []
+        sy.blobs, sy.doubt = [], []
     exp = expected(clean)
     units: dict[tuple, list[Sym]] = {}
     for sy in syms:
@@ -482,9 +530,11 @@ def match_item(clean: str, syms: list[Sym], blobs: list[Blob]) -> float | None:
             near = min(blobs, key=lambda b: np.hypot(max(0.0, abs(b.cx - X) - b.w / 2), max(0.0, abs(b.cy - Y) - b.h / 2)))
             bl = [near]
             cost += 1.5
+            group[0].doubt.append(f"{called(group[0], group=True)} has no ink of its own: it shares a piece with what stands beside it")
         typical = 1 if group[0].fn is not None else group[0].typical
         if group[0].fn is None and len(bl) != typical:
             cost += 0.5 * abs(len(bl) - typical)
+            group[0].doubt.append(f"{called(group[0])} is in {len(bl)} piece{'s' if len(bl) != 1 else ''} of ink (usually {typical})")
         for sy in group:
             sy.blobs = [b.id for b in bl]
     return cost
@@ -735,7 +785,16 @@ def propose(page: str, force: bool, auto_crossed: bool = False) -> list[str]:
                 for s in syms:
                     s.blobs = []
             elif cost > 0.01:
-                notes.append(f"L{line}: {cell.src}: ? cost {cost:.1f} ({len(bl)} blobs for {len(syms)} symbols)")
+                # ... and WHY, in words, behind a bar (the window shows that part: ``making.in_words``)
+                times: dict[str, int] = {}
+                for d in (d for sy in syms for d in sy.doubt):
+                    times[d] = times.get(d, 0) + 1
+                why = [d + ("" if k == 1 else " - twice" if k == 2 else f" - {k} times") for d, k in times.items()]
+                said ="; ".join(why[:4]) + (f"; and {len(why) - 4} more of the kind" if len(why) > 4 else "") \
+                    or f"{len(bl)} pieces of ink for {len(syms)} symbols: something stands a little off"
+                if len(cells) > 1 and len(syms) > 1:
+                    said = f"in «{cell.src}»: {said}"
+                notes.append(f"L{line}: {cell.src}: ? cost {cost:.1f} ({len(bl)} blobs for {len(syms)} symbols) | {said}")
             parts.append(annotate(clean, syms, math))
         text.append(f"L{line}: " + "   ".join(parts))
     if k < len(rows):

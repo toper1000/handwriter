@@ -58,7 +58,9 @@ window has everything, and its first tab (*How to*) explains each step where you
 4. **Analyse all new.** The program finds the grid, the ink and the rows of every photo (about a
    minute per page) and works out which ink is which letter.
 5. **Tab *Rows*:** the rows it is not sure of. Each is shown with every letter, word or symbol
-   in its own colour. Where you crossed something out or wrote something else than the
+   in its own colour, and a line over it says what the program doubts. A row that is right as
+   it stands: press *This row is right* (a doubt is only advice - the row is used either way).
+   Where you crossed something out or wrote something else than the
    template, type what is really there (or *Leave this row out* - on a row that is left out the
    same button says *Use this row again*); a piece of ink in the wrong
    colour is moved with a click and Ctrl+click. A letter that got no ink at all is picked by its

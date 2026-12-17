@@ -125,7 +125,8 @@ def forget_analysis(place: Place, page: str) -> None:
     from . import fixing
     fixing.forget_cuts(place, page)
     for f in list(place.cache.glob(f"{page}.*")) + [place.harvest / f"{page}.txt", place.harvest / f"{page}.comps.json",
-                                                    _notes_file(place, page), _kept_file(place, page)]:
+                                                    _notes_file(place, page), _kept_file(place, page),
+                                                    _right_file(place, page)]:
         if f.exists():
             f.unlink()
 
@@ -163,10 +164,21 @@ class RowReport:
     line: int  # L<k> on the photo (0 = the page code)
     text: str  # what is taken to be written there ("" = nothing known, "~" = left out)
     notes: list[str] = field(default_factory=list)  # why it deserves a look; empty = understood
+    hidden: list[str] = field(default_factory=list)  # what the program doubted and the user said is right
+    right: bool = False  # the user looked at the row and said it is right (``say_right``)
 
     @property
     def ok(self) -> bool:
         return not self.notes
+
+    @property
+    def words(self) -> list[str]:
+        """``notes`` as the window says them."""
+        return [in_words(n) for n in self.notes]
+
+    @property
+    def hidden_words(self) -> list[str]:
+        return [in_words(n) for n in self.hidden]
 
 
 @dataclass
@@ -175,6 +187,10 @@ class PageReport:
     rows: list[RowReport]
     notes: list[str]  # things about the page as a whole
     symbols: int = 0  # how many symbols / words were found a place for
+
+    @property
+    def words(self) -> list[str]:
+        return [in_words(n) for n in self.notes]
 
     @property
     def doubtful(self) -> list[RowReport]:
@@ -322,6 +338,140 @@ def keep_junk(place: Place, page: str, ids: set[int] | list[int], on: bool = Tru
     _write_kept(place, page, kept_rows(place, page), now)
 
 
+# ---- a row the user looked at and said is right -------------------------------------------------
+
+def _right_file(place: Place, page: str) -> Path:
+    return place.harvest / "hints" / f"{page}.ok.txt"
+
+
+def _rows_now(place: Place, page: str) -> dict[int, str]:
+    """Every row of the alignment of the page as it stands in the file now."""
+    f = place.harvest / f"{page}.txt"
+    out: dict[int, str] = {}
+    if f.exists():
+        for ln in f.read_text(encoding="utf-8-sig").splitlines():
+            m = re.match(r"L(\d+)\s*:", ln)
+            if m:
+                out[int(m.group(1))] = " ".join(ln.split())
+    return out
+
+
+def _said_right(place: Place, page: str) -> dict[int, str]:
+    f = _right_file(place, page)
+    out: dict[int, str] = {}
+    if f.exists():
+        for ln in f.read_text(encoding="utf-8-sig").splitlines():
+            m = re.match(r"L(\d+) =\s?(.*)$", ln)
+            if m:
+                out[int(m.group(1))] = m.group(2).strip()
+    return out
+
+
+def right_rows(place: Place, page: str) -> set[int]:
+    """The rows of the page the user looked at and said are right - and that still read as they
+    did then."""
+    now = _rows_now(place, page)
+    return {k for k, was in _said_right(place, page).items() if now.get(k, "") == was}
+
+
+def say_right(place: Place, page: str, line: int, on: bool = True) -> None:
+    """The user looked at row ``line`` and says it is right as it stands (``on=False``: takes that
+    back).  The program then no longer doubts it: ``report`` gives the row without its doubts.
+
+    NOTHING ELSE reads this mark.  The doubts of a row are advice - a build uses a doubted row
+    like any other - so the mark changes no alignment, no analysis and no library; it is one
+    line in ``harvest/hints/<page>.ok.txt``, and taking it back gives the page as it was.  The
+    line holds the row AS IT STOOD when the user looked: a row that reads otherwise later (its
+    ink dealt out anew by another version of the program, corrected by hand, said to be another
+    row of the template) is not the row he saw, and is doubted again as far as there is a
+    doubt.  What is an ERROR is never hidden: a piece of ink named in the row that does not
+    exist (``_is_error``).  A new photo of the page drops the marks with the rest.
+
+    (Until 2026-12-18 there was no way to say so: a row that was right stayed orange until the
+    user took a piece of ink from a symbol and gave it back - the row then counted as corrected
+    by hand.  A stranger's F2: seven rows of seven doubted, the table for a «4» written in two
+    strokes.)"""
+    marks = _said_right(place, page)
+    if on:
+        marks[int(line)] = _rows_now(place, page).get(int(line), "")
+    elif marks.pop(int(line), None) is None:
+        return
+    f = _right_file(place, page)
+    if not marks:
+        if f.exists():
+            f.unlink()
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {page}: rows the user looked at and said are right - each as it stood then (a row that reads otherwise now is doubted again)"]
+    lines += [f"L{k} = {marks[k]}".rstrip() for k in sorted(marks)]
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def _is_error(note: str) -> bool:
+    """A remark that is no doubt but a fault of the alignment: never hidden."""
+    return re.match(r"blob \d+ does not exist", note) is not None
+
+
+# ---- the doubts of a row in the words of the window -----------------------------------------------
+
+def _q(text: str) -> str:
+    return "«" + text.strip() + "»"
+
+
+def _n(count: str | int, what: str) -> str:
+    return f"{count} {what}{'' if int(count) == 1 else 's'}"
+
+
+_IN_WORDS: list[tuple[str, Callable[[re.Match], str]]] = [
+    # (pages of symbols: tools.template_math.propose)
+    (r"(.*): \? cost [\d.]+ \((\d+) blobs for (\d+) symbols\) \| (.+)$", lambda m: m.group(4)),
+    (r"(.*): \? cost [\d.]+ \((\d+) blobs for (\d+) symbols\)$",  # (written before 2026-12-18: no reason with it)
+     lambda m: f"{_q(m.group(1))}: {_n(m.group(2), 'piece')} of ink for {_n(m.group(3), 'symbol')} "
+               f"(Analyse again says what is unusual about it)"),
+    (r"(.*): (\d+) blobs \([\d ]*\) for (\d+) symbols - NOT ASSIGNED$",
+     lambda m: f"{_q(m.group(1))}: the program could not tell which ink is which symbol ({_n(m.group(2), 'piece')} of ink "
+               f"for {_n(m.group(3), 'symbol')}) - give each symbol its ink by hand"),
+    (r"(\d+) blobs for the (\d+) cells of the table$",
+     lambda m: f"too little ink for a table of {m.group(2)} cells ({m.group(1)} pieces): is the whole table in this row?"),
+    (r"(\d+) blobs for (\d+) items$",
+     lambda m: f"the template has {m.group(2)} things in this row and only {m.group(1)} pieces of ink are here: is this the right row?"),
+    (r"the items are not clearly apart \(ratio [\d.]+\): check where the row was cut$",
+     lambda m: "the things of this row stand close together and may have been parted at the wrong places: "
+               "check that each has its own ink"),
+    (r"no row of the manifest left for it \((\d+) blobs\)$",
+     lambda m: "the template has no row left for this one: leave it out, or say which row of the template it is"),
+    (r"(\d+) row\(s\) of the manifest were not found on the page$",
+     lambda m: f"{m.group(1)} row{'s' if m.group(1) != '1' else ''} of the template "
+               f"{'were' if m.group(1) != '1' else 'was'} not found on the page"),
+    # (pages of words: tools.template_align.propose)
+    (r"(\d+) blobs cannot be distributed over (\d+) chunks$",
+     lambda m: f"too little ink for the {m.group(2)} things written in this row ({_n(m.group(1), 'piece')} of ink): "
+               f"is this what is written here?"),
+    (r"(['\"])(.+)\1 is ([\d.]+) cells wide, expected ([\d.]+)$",
+     lambda m: f"{_q(m.group(2))} is {m.group(3)} cells wide where about {m.group(4)} were expected: "
+               f"a letter too many or too few, or something crossed out beside it?"),
+    (r"no blob left for (['\"])(.+?)\1 in (['\"])(.+)\3$",
+     lambda m: f"no ink was left for {_q(m.group(2))} in {_q(m.group(4))}"),
+    (r"no blob left for (['\"])(.+)\1$", lambda m: f"no ink was left for {_q(m.group(2))}"),
+    # (the alignment itself: _check)
+    (r"blob (\d+) does not exist$",
+     lambda m: f"a piece of ink named in this row is not on the page any more (number {m.group(1)}): "
+               f"give its symbol the ink again, or press Analyse again"),
+]
+
+
+def in_words(note: str) -> str:
+    """A remark of the analysis as the window says it: in words of the page ("«4» is in 2 pieces of
+    ink"), not of the program ("4: ? cost 1.0 (2 blobs for 1 symbols)").  The remarks themselves
+    stay as the tools write them (``hints/<page>.notes.txt``, the tools' own output; other
+    functions here read them: ``_worth_a_look``) - a remark nobody knows is given as it is."""
+    for pattern, say in _IN_WORDS:
+        m = re.match(pattern, note)
+        if m:
+            return say(m)
+    return note
+
+
 def _put_back(place: Place, page: str) -> None:
     """After a new analysis: the rows the user corrected by hand are as he left them."""
     from . import fixing
@@ -461,6 +611,7 @@ def report(place: Place, page: str) -> PageReport:
                 page_notes.append(n)
         texts = {ln.line: ln.clean for ln in al.lines}
         words = tpage.part == "words"
+        right = right_rows(place, page)
         out = []
         for k in range(1, len(prep.lines)):
             if user.get(k) == SKIP:
@@ -470,8 +621,12 @@ def report(place: Place, page: str) -> PageReport:
             row_notes = by_row.get(k, [])
             if not text and not row_notes and any(c.line == k and c.area >= 300 for c in prep.comps.values()):
                 row_notes = ["there is writing in this row, and no row of the template for it"]
-            if text or row_notes:
-                out.append(RowReport(k, text, [] if text == SKIP else row_notes))
+            hidden: list[str] = []
+            if k in right and text != SKIP:  # the user looked at it: its doubts are his to keep quiet
+                hidden = [n for n in row_notes if not _is_error(n)]
+                row_notes = [n for n in row_notes if _is_error(n)]
+            if text or row_notes or hidden:
+                out.append(RowReport(k, text, [] if text == SKIP else row_notes, hidden, k in right and text != SKIP))
         return PageReport(page, out, page_notes, placed)
 
 

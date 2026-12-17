@@ -275,6 +275,56 @@ def test_pale_ink_before_the_rows_is_the_shadow_of_the_printed_lines_and_no_writ
     assert left_of_the_rows(comps, few, PPC) == set()
 
 
+def test_a_doubt_about_a_symbol_says_which_symbol_and_what_about_it():
+    """The window said "4: ? cost 1.0 (2 blobs for 1 symbols)" of a «4» written in two strokes and
+    "p_i: ? cost 0.8 (3 blobs for 2 symbols)" of an index that stands a little high (user,
+    2026-12-18: "tell me what the program is unsure about in that row").  The reason is read off
+    the way the ink was dealt out - the price and the dealing are what they were."""
+    from types import SimpleNamespace as Piece
+    from tools.template_math import Blob, assign_item, deal, item_syms, match_item, order
+
+    def blobs(*boxes):  # (x0, y0, x1, y1) in cells
+        comps = {i + 1: Piece(x0=int(b[0] * PPC), y0=int(b[1] * PPC), x1=int(b[2] * PPC), y1=int(b[3] * PPC), area=900) for i, b in enumerate(boxes)}
+        prep = Piece(comps=comps, ppc=PPC)
+        return [Blob(prep, i) for i in comps]
+    vc = 5.0  # the middle of the row's writing
+    # a «4» in two strokes that do not touch
+    _, syms = item_syms("4", True)
+    four = blobs((1.0, 4.4, 1.3, 5.2), (1.35, 4.5, 1.6, 5.6))
+    assert assign_item(syms, four, vc) == 1.0 and syms[0].blobs == [1, 2]
+    assert syms[0].doubt == ["«4» is in 2 pieces of ink (usually 1)"]
+    # ... in one piece: no price, no doubt
+    assert assign_item(syms, four[:1], vc) == 0.0 and syms[0].doubt == []
+    # p with an index i - its stem and its dot - that stands high: the middle of its ink over the middle of the row
+    _, syms = item_syms("p_i", True)
+    high = blobs((1.0, 4.6, 1.5, 5.9), (1.7, 4.75, 1.85, 5.25), (1.7, 4.45, 1.85, 4.6))
+    cost = assign_item(syms, high, vc)
+    assert 0.5 < cost < 1.5 and [sorted(s.blobs) for s in syms] == [[1], [2, 3]]
+    assert [s.doubt for s in syms] == [[], ["the index «i» stands higher than an index usually does"]]
+    assert cost == deal(syms, order(high), vc)[0]  # (the price is the price of the dealing)
+    # ... standing where an index stands: nothing to say
+    low = blobs((1.0, 4.6, 1.5, 5.9), (1.7, 5.15, 1.85, 5.65), (1.7, 4.85, 1.85, 5.0))
+    assert assign_item(syms, low, vc) == 0.0 and all(s.doubt == [] for s in syms)
+    # two letters that ran into each other: one piece of ink for both
+    _, syms = item_syms("ab", True)
+    assert assign_item(syms, blobs((1.0, 4.5, 2.0, 5.4)), vc) == 1.5 and [s.blobs for s in syms] == [[1], [1]]
+    assert syms[0].doubt == [] and "«b» has no ink of its own: it touches the symbol before it" in syms[1].doubt[0]
+    # a comma that hangs in the air
+    _, syms = item_syms("0{,}1", True)
+    air = blobs((1.0, 4.5, 1.4, 5.4), (1.5, 4.6, 1.6, 4.8), (1.7, 4.5, 2.0, 5.4))
+    assert assign_item(syms, air, vc) > 0.5 and syms[1].doubt == ["the comma stands higher than it usually does"]
+    # a function name is one piece: nothing is doubted in it
+    _, syms = item_syms("\\sin", True)
+    assert assign_item(syms, blobs((1.0, 4.5, 1.3, 5.4), (1.4, 4.3, 1.5, 5.4), (1.6, 4.5, 2.0, 5.4)), vc) == 0.0
+    assert all(s.doubt == [] for s in syms) and all(s.blobs == [1, 2, 3] for s in syms)
+    # an item with a structure (a fraction): the bar found, an «=» in one piece where it is usually two
+    clean, syms = item_syms("\\frac{1}{2} = x", True)
+    frac = blobs((1.0, 4.95, 1.8, 5.05), (1.25, 4.0, 1.5, 4.8), (1.25, 5.2, 1.55, 6.0), (2.2, 4.85, 2.7, 5.15), (3.1, 4.6, 3.6, 5.4))
+    cost = match_item(clean, syms, frac)
+    said = [d for s in syms for d in s.doubt]
+    assert cost == 0.5 and said == ["«=» is in 1 piece of ink (usually 2)"]
+
+
 def test_a_table_is_read_as_a_table_and_its_rule_is_no_strike():
     """A row of the template that is a table (F2, F3): "the whole row is grey, nothing is detected
     ... looks crossed out (one stroke through the whole row): it was left out ... but it's a table,

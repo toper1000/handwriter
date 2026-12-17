@@ -160,9 +160,19 @@ def test_every_control_of_the_window_libraries_can_be_reached_on_a_small_screen(
     lib.save(place.library)
     guifit.unseen(app.root, "1280x650")
     win = gui_library.open_window(app)
+    from handwriter import gui_review
     for size in ("1320x860", "1093x550", "1000x520"):
         guifit.unseen(win.top, size)
         assert guifit.every_tab(win.top, win.tabs) == {}, size
+        # ... and the tab Rows on a page of SYMBOLS: its field has the longer label ("Leave this
+        # row out", packed last, was 11 px wide at 1093 px - and no test had looked at its width)
+        win.tabs.select(2)
+        win.rows_tab.label.configure(text=gui_review.TEMPLATE_ROW)
+        for _ in range(3):
+            win.top.update()
+        assert guifit.cut_off(win.top) == [], size
+        win.rows_tab.label.configure(text=gui_review.WRITTEN)
+        win.tabs.select(0)
 
 
 def test_a_click_on_a_rendered_page_opens_what_stands_there(app, monkeypatch):
@@ -330,6 +340,75 @@ def test_a_function_name_is_one_name_of_its_row_and_a_click_shows_all_of_it(app)
     assert [(e.what, sorted(e.ids)) for e in fixing.entries(place, "W2", 1)] == [("sin", sorted([a, b, d])), ("Г", [g]), ("Д", [])]
     click("Б", ctrl=True)  # ... and taken from every letter
     assert name([a, d]) in f.read_text(encoding="utf-8")
+
+
+def test_a_doubted_row_is_said_to_be_right_with_a_button_and_that_is_taken_back_with_it(app):
+    """"When a row is flagged ... and I look at it and everything is actually correct, how do I tell
+    the program the row is fine so the flag goes away?" (user, 2026-12-18).  The button beside the
+    doubt; the same button takes it back; nothing waits for a build; a row without a doubt has
+    nothing to say it of."""
+    from handwriter import gui_review
+    place = libraries.create("Anna")
+    inkpage.make(place)
+    fixing.assign(place, "W2", 1, 0, [])  # (a piece of row 1 belongs to nothing: the row is doubted)
+    win = gui_library.open_window(app)
+    win.top.withdraw()
+    win.tabs.select(2)
+    win.top.update()
+    tab = win.rows_tab
+    assert tab.only.get() and tab.rows.get_children() == ("1",)  # only the rows to look at: this one
+    assert tab.line == 1 and tab.why.cget("text").startswith("The program is not sure: 1 piece of ink in this row belongs to nothing")
+    assert tab.right_button.cget("text") == gui_review.IS_RIGHT and str(tab.right_button.cget("state")) == "normal"
+    assert "doubt" in tab.rows.item("1", "tags") and tab.count.cget("text").startswith("1 row to look at")
+    waiting = win.pending
+    tab.right_button.invoke()
+    win.top.update()
+    assert making.right_rows(place, "W2") == {1} and win.pending == waiting  # (nothing to build)
+    assert tab.rows.exists("1") and tab.line == 1  # the row stays shown: what was said can be taken back at once
+    assert "doubt" not in tab.rows.item("1", "tags") and tab.count.cget("text").startswith("every row of this page was understood")
+    said = tab.why.cget("text")
+    assert said.startswith("You said this row is right.") and "1 piece of ink in this row belongs to nothing" in said
+    assert tab.right_button.cget("text") == gui_review.TAKE_BACK and str(tab.right_button.cget("state")) == "normal"
+    assert win.pages.item("W2", "values")[2] == "understood"  # ... and the tab Pages knows
+    tab.only.set(False)
+    tab._fill()
+    tab.rows.selection_set("2")  # a row the program understood: nothing to say of it
+    win.top.update()
+    assert tab.line == 2 and tab.why.cget("text") == ""
+    assert tab.right_button.cget("text") == gui_review.IS_RIGHT and str(tab.right_button.cget("state")) == "disabled"
+    tab.right_button.invoke()
+    tab.right_or_not()
+    assert making.right_rows(place, "W2") == {1}
+    tab.rows.selection_set("1")
+    win.top.update()
+    assert tab.right_button.cget("text") == gui_review.TAKE_BACK
+    tab.right_button.invoke()  # taken back
+    win.top.update()
+    assert making.right_rows(place, "W2") == set() and not making._right_file(place, "W2").exists()
+    assert "doubt" in tab.rows.item("1", "tags") and tab.why.cget("text").startswith("The program is not sure:")
+    assert tab.right_button.cget("text") == gui_review.IS_RIGHT and win.pages.item("W2", "values")[2] == "1 row to look at"
+    # a long doubt takes three lines of the room there is, no more: the picture under it needs the height
+    import guifit
+    guifit.unseen(win.top, "1093x550")
+    long = "The program is not sure: " + "; ".join(f"«{k}» is in 2 pieces of ink (usually 1)" for k in range(12))
+    tab._why = long
+    tab._lay_why()
+    win.top.update()
+    shown = tab.why.cget("text")
+    assert shown.endswith(" ...") and long.startswith(shown[:-4]) and 60 < len(shown) < len(long)
+    assert tab.why.winfo_height() <= 3 * 17 + 4 and tab.view.winfo_height() >= 80
+    guifit.unseen(win.top, "1920x1009")
+    tab._lay_why()
+    assert tab.why.cget("text") == long  # (where there is room: all of it)
+    win.top.withdraw()
+    # a row that is left out: neither doubted nor right
+    making.set_row(place, "W2", 1, making.SKIP)
+    tab.report = None
+    win.reports.clear()
+    tab.shown()
+    tab.rows.selection_set("1")
+    win.top.update()
+    assert str(tab.right_button.cget("state")) == "disabled" and tab.why.cget("text") == ""
 
 
 def test_a_row_that_was_left_out_is_used_again_with_the_same_button(app):

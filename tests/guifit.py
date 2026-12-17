@@ -8,6 +8,7 @@ from __future__ import annotations
 
 CONTROLS = {"TButton", "TCheckbutton", "TEntry", "TCombobox", "TScale", "TRadiobutton", "Button", "Checkbutton", "Entry",
             "Listbox", "TSpinbox", "TMenubutton", "TProgressbar"}
+BUTTONS = {"TButton", "Button", "TCheckbutton", "Checkbutton", "TRadiobutton"}  # what cannot be read when it is narrower than its words
 ROWS = {"TFrame", "Frame", "TLabelframe"}
 
 
@@ -54,6 +55,10 @@ def cut_off(top) -> list[str]:
                     out.append(f"{_name(c)} is {max(r[2] - clip[2], clip[0] - r[0])} px outside (left/right)")
                 elif c.winfo_height() < c.winfo_reqheight() - 1:
                     out.append(f"{_name(c)} is squeezed to {c.winfo_height()} of {c.winfo_reqheight()} px")
+                elif cls in BUTTONS and c.winfo_width() < c.winfo_reqwidth() - 1:
+                    # (a button that came last in a packed row: 11 px of "Leave this row out" on a
+                    # page of symbols, whose field has the longer label - found 2026-12-18)
+                    out.append(f"{_name(c)} is squeezed to {c.winfo_width()} of {c.winfo_reqwidth()} px wide")
             if cls == "Canvas":
                 continue
             walk(c, (max(clip[0], r[0]), max(clip[1], r[1]), min(clip[2], r[2]), min(clip[3], r[3])))

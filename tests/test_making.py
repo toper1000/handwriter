@@ -180,6 +180,106 @@ def test_a_row_that_was_left_out_can_be_used_again(place):
     assert making.analyse(place, "W2").rows[1].text == wanted
 
 
+def _files(place) -> dict[str, bytes]:
+    """Every file of a library, byte for byte."""
+    return {f.relative_to(place.root).as_posix(): f.read_bytes() for f in sorted(place.root.rglob("*")) if f.is_file()}
+
+
+def test_a_row_the_user_says_is_right_is_no_longer_doubted_and_nothing_else_changes(place):
+    """"When a row is flagged ... and I look at it and everything is actually correct, how do I tell
+    the program the row is fine so the flag goes away? ... I hope that button won't break anything"
+    (user, 2026-12-18).  The row is given without its doubts; what is said is one file more in the
+    library and not a byte anywhere else; it holds when the page is analysed again; taken back,
+    the library is what it was."""
+    import inkpage
+    inkpage.make(place)
+    first = making.analyse(place, "W2")
+    assert [r.ok for r in first.rows] == [False, False] and not any(r.right for r in first.rows)
+    before = _files(place)
+    making.say_right(place, "W2", 2)
+    rep = making.report(place, "W2")
+    r1, r2 = rep.rows
+    assert not r1.ok and not r1.right and r1.notes == first.rows[0].notes and r1.hidden == []
+    assert r2.ok and r2.right and r2.notes == [] and r2.hidden == first.rows[1].notes
+    assert [r.line for r in rep.doubtful] == [1]
+    after = _files(place)
+    assert set(after) - set(before) == {"harvest/hints/W2.ok.txt"} and all(after[k] == v for k, v in before.items())
+    again = making.analyse(place, "W2")  # the page analysed again: the row reads as it did, the word holds
+    assert again.rows[1].ok and again.rows[1].right and again.rows[1].hidden == first.rows[1].notes and not again.rows[0].ok
+    making.say_right(place, "W2", 2, on=False)  # taken back
+    assert _files(place) == before
+    back = making.report(place, "W2")
+    assert [(r.ok, r.right, r.notes, r.hidden) for r in back.rows] == [(r.ok, r.right, r.notes, r.hidden) for r in first.rows]
+    making.say_right(place, "W2", 2, on=False)  # (nothing to take back: nothing happens)
+    assert _files(place) == before
+
+
+def test_what_was_said_to_be_right_is_the_row_as_it_stood_and_never_hides_an_error(place):
+    """The mark is for the row the user LOOKED AT: a row that reads otherwise later is doubted
+    again as far as there is a doubt, a piece of ink that does not exist is said whatever was
+    marked, a row that is left out needs no mark, a new photo drops the marks with the rest."""
+    import inkpage
+    inkpage.make(place)  # (with an alignment written by hand: nothing is doubted)
+    d = inkpage.piece_at(place, "W2", "Д")
+    assert all(r.ok and not r.right for r in making.report(place, "W2").rows)
+    fixing.assign(place, "W2", 1, 0, [])  # the first letter loses its ink: a piece of the row belongs to nothing
+    loose = ["1 piece of ink in this row belongs to nothing"]
+    assert making.report(place, "W2").rows[0].notes == loose
+    making.say_right(place, "W2", 1)
+    r1 = making.report(place, "W2").rows[0]
+    assert r1.ok and r1.right and r1.hidden == loose and making.right_rows(place, "W2") == {1}
+    # the row is corrected by hand: it is not the row that was looked at any more
+    fixing.assign(place, "W2", 1, 5, [])  # (the last letter loses its ink too)
+    r1 = making.report(place, "W2").rows[0]
+    assert not r1.ok and not r1.right and r1.hidden == [] and making.right_rows(place, "W2") == set()
+    assert r1.notes == ["2 pieces of ink in this row belong to nothing"]
+    fixing.assign(place, "W2", 1, 5, [d])  # ... and as it was again: what was said holds again
+    r1 = making.report(place, "W2").rows[0]
+    assert r1.ok and r1.right and r1.hidden == loose
+    # an error is no doubt
+    f = place.harvest / "W2.txt"
+    f.write_text(f.read_text(encoding="utf-8").replace(f"Д@{d}", "Д@999"), encoding="utf-8")
+    making.say_right(place, "W2", 1)
+    r1 = making.report(place, "W2").rows[0]
+    assert r1.right and not r1.ok and r1.notes == ["blob 999 does not exist"]
+    assert r1.hidden == ["2 pieces of ink in this row belong to nothing"]
+    assert "not on the page any more" in r1.words[0]
+    # a row that is left out
+    making.set_row(place, "W2", 1, making.SKIP)
+    r1 = making.report(place, "W2").rows[0]
+    assert r1.text == making.SKIP and not r1.right and r1.hidden == []
+    # a new photo of the page: nothing of the old reading holds
+    assert making._right_file(place, "W2").exists()
+    making.forget_analysis(place, "W2")
+    assert not making._right_file(place, "W2").exists()
+
+
+def test_the_doubts_of_a_row_are_said_in_words_of_the_page():
+    """"Tell me what the program is unsure about in that row" - the window said "4: ? cost 1.0 (2 blobs
+    for 1 symbols)".  The remark stays as the tool wrote it; the window is given words."""
+    say = making.in_words
+    assert say("4: ? cost 1.0 (2 blobs for 1 symbols) | «4» is in 2 pieces of ink (usually 1)") == "«4» is in 2 pieces of ink (usually 1)"
+    old = say("p_i: ? cost 0.8 (3 blobs for 2 symbols)")  # (a page analysed before the reasons were written down)
+    assert old.startswith("«p_i»: 3 pieces of ink for 2 symbols") and "cost" not in old and "blob" not in old
+    assert say("4: ? cost 1.0 (2 blobs for 1 symbols)").startswith("«4»: 2 pieces of ink for 1 symbol (")
+    for note in ("L: 3 blobs (14 15 16) for 1 symbols - NOT ASSIGNED", "11 blobs for the 12 cells of the table", "3 blobs for 8 items",
+                 "the items are not clearly apart (ratio 1.3): check where the row was cut", "no row of the manifest left for it (5 blobs)",
+                 "1 row(s) of the manifest were not found on the page", "7 blobs cannot be distributed over 9 chunks",
+                 "'Дано:' is 7.8 cells wide, expected 3.5", "no blob left for ',' in 'так,'", "blob 31 does not exist"):
+        words = say(note)
+        assert words != note and not any(w in words for w in ("blob", "chunk", "manifest", "cost", "NOT ASSIGNED", "ratio")), words
+    assert say("1 row(s) of the manifest were not found on the page") == "1 row of the template was not found on the page"
+    assert "«Дано:» is 7.8 cells wide" in say("'Дано:' is 7.8 cells wide, expected 3.5")
+    assert "«п'ять»" in say("\"п'ять\" is 7.8 cells wide, expected 3.5")
+    for plain in ("a symbol of this row has no ink", "looks crossed out (one stroke through the whole row): it was left out",
+                  "something nobody has heard of"):
+        assert say(plain) == plain
+    # ... and what else reads the remarks reads them as they were
+    assert making._worth_a_look("'М' is 3.7 cells wide, expected 1.3") and not making._worth_a_look("'а' is 1.2 cells wide, expected 0.8")
+    r = making.RowReport(3, "x", ["4: ? cost 1.0 (2 blobs for 1 symbols) | «4» is in 2 pieces of ink (usually 1)"])
+    assert r.words == ["«4» is in 2 pieces of ink (usually 1)"] and not r.ok
+
+
 def test_a_click_on_a_rendered_page_finds_the_glyph_and_where_it_comes_from():
     def glyph(label, w, h, **kw):
         base = dict(label=label, a=np.ones((h, w), np.float32), ox=0, oy=h - 10, text="", origin="", source="template", meta={})

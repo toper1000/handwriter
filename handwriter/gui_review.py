@@ -22,6 +22,9 @@ from . import fixing, glyphedit, guidetext, making, review
 from .symbols import BY_LABEL
 
 LEAVE_OUT, USE_AGAIN = "Leave this row out", "Use this row again"  # what the one button of the tab Rows says
+IS_RIGHT, TAKE_BACK = "This row is right", "Take that back"  # ... and the one beside what the program doubts
+WRITTEN, TEMPLATE_ROW = "Really written:", "This is template row (number):"  # the field: on a page of words, of symbols
+DOUBT, CALM = "#b05a00", "#444"  # the colour of a doubt, and of what is only said
 # what is said of cuts of a word's letters that only a build can put into the library
 NEEDS_BUILD = "They count after the next Build library (tab Pages), not before."
 
@@ -86,8 +89,18 @@ class RowsTab:
         self.rows.bind("<<TreeviewSelect>>", lambda e: self._row_picked())
         right = ttk.Frame(body)
         right.pack(side="left", fill="both", expand=True, padx=(8, 0))
-        self.why = ttk.Label(right, text="", wraplength=760, justify="left", foreground="#b05a00")
-        self.why.pack(anchor="w")
+        # What the program doubts about the row, and beside it the answer to that: "This row is
+        # right" (``making.say_right``; the same button takes it back).  The button is packed
+        # first: the words take the room it leaves and wrap there.
+        head = ttk.Frame(right)
+        head.pack(fill="x")
+        self.right_button = ttk.Button(head, text=IS_RIGHT, width=max(len(IS_RIGHT), len(TAKE_BACK)) - 1,
+                                       command=self.right_or_not, state="disabled")
+        self.right_button.pack(side="right", anchor="n", padx=(8, 0))
+        self.why = ttk.Label(head, text="", wraplength=760, justify="left", foreground=DOUBT)
+        self.why.pack(side="left", anchor="w")
+        self._why, self._head = "", head  # (all the words; the label shows what three lines hold)
+        head.bind("<Configure>", lambda e: self._lay_why(e.width))
         # (the picture asks for little and takes what is left: in a low window it gives way, and
         # the entry and the buttons under it stay)
         self.view = win.app.ImageView(right, height=80)
@@ -104,19 +117,24 @@ class RowsTab:
                              background="#f4f4f4", font=self._names_font, spacing1=2, spacing3=2, padx=4)
         self.names.pack(fill="x", pady=(0, 4))
         self.names.configure(state="disabled")
+        # The field with its two buttons.  The buttons are packed FIRST, from the right, then the
+        # field, the label last: in a narrow window it is the label that loses its end.  (Packed
+        # from the left in the order they stand, the last one paid: on a page of symbols - the
+        # longer label - "Leave this row out" was 11 px wide in a window of 1093 px, the screen
+        # of a laptop at 125 %; found 2026-12-18, ``guifit.BUTTONS``.)
         form = ttk.Frame(right)
         form.pack(fill="x")
-        self.label = ttk.Label(form, text="Really written:")
-        self.label.pack(side="left")
-        self.text = tk.StringVar()
-        self.entry = ttk.Entry(form, textvariable=self.text)
-        self.entry.pack(side="left", fill="x", expand=True, padx=6)
-        self.entry.bind("<Return>", lambda e: self.again())
-        ttk.Button(form, text="Analyse again", command=self.again).pack(side="left")
         # (one button, two things: a row that is in use can be left out, a row that is left out
         # can be used again - the button says which, ``_row_picked``)
         self.out_button = ttk.Button(form, text=LEAVE_OUT, width=max(len(LEAVE_OUT), len(USE_AGAIN)) - 1, command=self.out_or_back)
-        self.out_button.pack(side="left", padx=(6, 0))
+        self.out_button.pack(side="right", padx=(6, 0))
+        ttk.Button(form, text="Analyse again", command=self.again).pack(side="right")
+        self.text = tk.StringVar()
+        self.entry = ttk.Entry(form, textvariable=self.text, width=6)
+        self.entry.pack(side="right", fill="x", expand=True, padx=6)
+        self.entry.bind("<Return>", lambda e: self.again())
+        self.label = ttk.Label(form, text=WRITTEN)
+        self.label.pack(side="left")
         tools = ttk.Frame(right)
         tools.pack(fill="x", pady=(4, 0))
         ttk.Button(tools, text="Not writing", command=self.not_writing).pack(side="right")
@@ -211,7 +229,7 @@ class RowsTab:
             shown += 1
         n = len(doubtful)
         self.count.configure(text=(f"{n} row{'s' if n != 1 else ''} to look at" if n else "every row of this page was understood")
-                             + ("" if not self.report.notes else "   |   " + "; ".join(self.report.notes[:2])))
+                             + ("" if not self.report.notes else "   |   " + "; ".join(self.report.words[:2])))
         kids = self.rows.get_children()
         pick = str(keep) if keep is not None and str(keep) in kids else (kids[0] if kids else None)
         if pick:
@@ -219,7 +237,7 @@ class RowsTab:
         else:
             self.line = None
             self.view.show(None)
-            self.why.configure(text="")
+            self._say_why(None)
 
     def _row(self):
         for r in self.report.rows if self.report else []:
@@ -239,14 +257,69 @@ class RowsTab:
         self.line = line
         r = self._row()
         words = making.template_page(self.page).part == "words"
-        self.label.configure(text="Really written:" if words else "This is row (number in the template):")
+        self.label.configure(text=WRITTEN if words else TEMPLATE_ROW)
         if words:
             self.text.set("" if r is None or r.text == making.SKIP else r.text)
         else:
             self.text.set(making.said(self.win.place, self.page).get(line, "").replace(making.SKIP, ""))
-        self.why.configure(text="" if r is None or r.ok else "The program is not sure: " + "; ".join(r.notes)[:400])
+        self._say_why(r)
         self.out_button.configure(text=USE_AGAIN if self._left_out() else LEAVE_OUT)
         self._draw(keep_view=same)
+
+    def _lay_why(self, width: int | None = None) -> None:
+        """The words beside the button in the room there is, and in three lines at most: the
+        picture under them gives way to every line (in a window of 1093 x 550 a doubt of six lines
+        left it its least, 80 px)."""
+        from tkinter import font as tkfont
+        width = width or self._head.winfo_width()
+        if width <= 1:  # (the window is not laid out yet: all the words, until it is)
+            self.why.configure(text=self._why)
+            return
+        room = max(200, width - self.right_button.winfo_reqwidth() - 16)
+        f = tkfont.nametofont("TkDefaultFont")
+        text, most = self._why, 2.75 * room  # (a line that is wrapped loses the end of it)
+        if f.measure(text) > most:
+            lo, hi = 0, len(text)
+            while lo < hi:  # the longest beginning that fits, with the sign that there is more
+                mid = (lo + hi + 1) // 2
+                if f.measure(text[:mid] + " ...") <= most:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            text = text[:lo].rstrip(" ;,") + " ..."
+        self.why.configure(text=text, wraplength=room)
+
+    def _say_why(self, r) -> None:
+        """What the program doubts about the row shown - in words of the page (``RowReport.words``) -
+        and what the button beside it does: a doubted row can be said to be right, a row that was
+        said to be right can be doubted again; a row without a doubt, or left out, needs neither."""
+        colour = DOUBT
+        if r is None or r.text == making.SKIP or (r.ok and not r.right):
+            self._why = ""
+            self.right_button.configure(text=IS_RIGHT, state="disabled")
+        elif r.ok:  # (the user said it is right, and nothing but doubts stood against that)
+            was = "; ".join(r.hidden_words)
+            self._why, colour = "You said this row is right." + (f"  (The program was not sure: {was})" if was else ""), CALM
+            self.right_button.configure(text=TAKE_BACK, state="normal")
+        else:
+            self._why = "The program is not sure: " + "; ".join(r.words)
+            self.right_button.configure(text=TAKE_BACK if r.right else IS_RIGHT, state="normal")
+        self.why.configure(foreground=colour)
+        self._lay_why()
+
+    def right_or_not(self) -> None:
+        """The button beside the doubt: the user looked at the row and it is right as it stands -
+        or, on a row he said that of, he takes it back.  Only the report of the page changes
+        (``making.say_right``): nothing waits for a build."""
+        r = self._row()
+        if r is None or self.line is None or self.win.busy or self.dividing or r.text == making.SKIP or (r.ok and not r.right):
+            return
+        place = self.win.place
+        making.say_right(place, self.page, self.line, on=not r.right)
+        self.report = making.report(place, self.page)
+        self.win.reports[(place.name, self.page)] = self.report
+        self._fill()  # (the row stays in the list while it is shown: what was said can be taken back at once)
+        self.win._fill_pages()
 
     def _left_out(self) -> bool:
         """Did the user say that the row shown is not to be used?"""

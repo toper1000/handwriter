@@ -379,7 +379,7 @@ class LibraryWindow:
         self.page_view.show(img)
         rep = self.reports.get((self.place.name, page)) if self.place else None
         if rep is not None and not rep.ok:
-            note += "  ".join(rep.notes[:2]) + ("  " if rep.notes else "") + \
+            note += "  ".join(rep.words[:2]) + ("  " if rep.notes else "") + \
                 f"{len(rep.doubtful)} row(s) to look at: open the tab Rows."
         self.page_note.configure(text=note or "Wheel = zoom, drag = move, double click = the whole page.")
 
